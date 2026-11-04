@@ -1,6 +1,6 @@
-using System.Management;
+﻿using System.Management;
 
-﻿using System;
+using System;
 
 using System.Collections.Generic;
 
@@ -119,966 +119,835 @@ File.WriteAllText(Path.Combine(Environment.GetFolderPath(Environment.SpecialFold
 // =========================================================================
 
 public class SteamWebProfitReader : IDisposable
-
 {
-
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-
     private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-
     private static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnumWindows(EnumWindowsProc enumProc, IntPtr lParam);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetWindowText(IntPtr hWnd, System.Text.StringBuilder lpString, int nMaxCount);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int GetWindowTextLength(IntPtr hWnd);
+
     private System.Net.HttpListener _listener;
-
     private System.Threading.Thread _listenThread;
-
     private System.Threading.Thread _watchdogThread;
-
     private volatile bool _running;
-
     private volatile bool _hasReceivedAnyData = false;
-
     private readonly object _lock = new object();
-
     private string _curVal = "";
-
     private string _curState = "frontend";
-
     private string _curFaction = "";
-
     private DateTime _lastReceived = DateTime.MinValue;
-
+    private DateTime _lastHttpReceived = DateTime.MinValue;
+    private static DateTime _lastLaunchTime = DateTime.MinValue;
     private int _primaryPort = 27060;
-
     private int _relayPort = 0;
-
     private static System.Diagnostics.Process _edgeProcess = null;
 
     public static string ProfileDir
-
     {
-
         get
-
         {
-
             string localApp = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-
             string dir = System.IO.Path.Combine(localApp, "WardogsSteamProfile");
-
             if (!System.IO.Directory.Exists(dir))
-
             {
-
                 System.IO.Directory.CreateDirectory(dir);
-
             }
-
             return dir;
-
         }
+    }
 
+    public static string StateFilePath
+    {
+        get { return System.IO.Path.Combine(ProfileDir, "sync_state.txt"); }
+    }
+
+    public static void SaveSyncState(string st, string val)
+    {
+        try
+        {
+            var utf8NoBom = new System.Text.UTF8Encoding(false);
+            System.IO.File.WriteAllText(StateFilePath, (st ?? "") + "|" + (val ?? ""), utf8NoBom);
+        }
+        catch { }
+    }
+
+    private static bool IsZeroCurrency(string val)
+    {
+        if (string.IsNullOrEmpty(val)) return false;
+        string digits = System.Text.RegularExpressions.Regex.Replace(val, @"[^\d]", "");
+        if (string.IsNullOrEmpty(digits)) return false;
+        for (int i = 0; i < digits.Length; i++)
+        {
+            if (digits[i] != '0') return false;
+        }
+        return true;
+    }
+
+    private void LoadInitialSyncState()
+    {
+        try
+        {
+            string cookiesPath = System.IO.Path.Combine(ProfileDir, @"Default\Network\Cookies");
+            bool hasCookies = System.IO.File.Exists(cookiesPath);
+            if (System.IO.File.Exists(StateFilePath))
+            {
+                string raw = System.IO.File.ReadAllText(StateFilePath, System.Text.Encoding.UTF8).Trim();
+                string[] parts = raw.Split('|');
+                string st = parts.Length > 0 ? parts[0] : "";
+                string val = parts.Length > 1 ? parts[1] : "메인메뉴";
+                if (st == "logged_in" || st == "profit" || st == "loss" || st == "zero")
+                {
+                    if (st == "logged_in" || val == "메인메뉴" || val == "메인 메뉴")
+                    {
+                        _curState = "logged_in";
+                        _curVal = "메인메뉴";
+                    }
+                    else if (IsZeroCurrency(val) || st == "zero")
+                    {
+                        _curState = "zero";
+                        _curVal = "$0";
+                    }
+                    else
+                    {
+                        _curState = st;
+                        _curVal = string.IsNullOrEmpty(val) ? "메인메뉴" : val;
+                    }
+                    _hasReceivedAnyData = true;
+                    _lastReceived = DateTime.Now;
+                    return;
+                }
+            }
+            if (hasCookies)
+            {
+                _curState = "logged_in";
+                _curVal = "메인메뉴";
+                _hasReceivedAnyData = true;
+                _lastReceived = DateTime.Now;
+            }
+        }
+        catch { }
     }
 
     public static string ExtensionDir
-
     {
-
         get
-
         {
-
             string ext = System.IO.Path.Combine(ProfileDir, "AutoSyncExtension");
-
             if (!System.IO.Directory.Exists(ext))
-
             {
-
                 System.IO.Directory.CreateDirectory(ext);
-
             }
-
             return ext;
-
         }
-
     }
 
     public static string FindEdgeExe()
-
     {
-
         string p1 = @"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe";
-
         if (System.IO.File.Exists(p1)) return p1;
-
         string p2 = @"C:\Program Files\Microsoft\Edge\Application\msedge.exe";
-
         if (System.IO.File.Exists(p2)) return p2;
-
         return "msedge.exe";
-
     }
 
-                    public static void EnsureExtensionFiles()
-
+    public static void EnsureDeveloperModeInProfile()
     {
-
         try
-
         {
-
-            string ext = ExtensionDir;
-
-            string manifestPath = System.IO.Path.Combine(ext, "manifest.json");
-
-            string bgPath = System.IO.Path.Combine(ext, "background.js");
-
-            string contentPath = System.IO.Path.Combine(ext, "content.js");
-
-            string manifestJson = "{\n" +
-
-                "  \"manifest_version\": 3,\n" +
-
-                "  \"name\": \"WARDOGS Auto Sync\",\n" +
-
-                "  \"version\": \"1.0\",\n" +
-
-                "  \"host_permissions\": [\"http://127.0.0.1/*\", \"http://localhost/*\"],\n" +
-
-                "  \"background\": {\n" +
-
-                "    \"service_worker\": \"background.js\"\n" +
-
-                "  },\n" +
-
-                "  \"content_scripts\": [{\n" +
-
-                "    \"matches\": [\"https://steamcommunity.com/*\", \"https://login.steampowered.com/*\", \"https://*.steampowered.com/*\"],\n" +
-
-                "    \"js\": [\"content.js\"],\n" +
-
-                "    \"run_at\": \"document_idle\",\n" +
-
-                "    \"all_frames\": true\n" +
-
-                "  }]\n" +
-
-                "}";
-
-            string bgJs = "const PORTS = [27060, 49512, 49513];\n" +
-
-                "function sendToHud(val, st) {\n" +
-
-                "  const v = encodeURIComponent(val || '');\n" +
-
-                "  const s = encodeURIComponent(st || '');\n" +
-
-                "  for (let i = 0; i < PORTS.length; i++) {\n" +
-
-                "    fetch('http://127.0.0.1:' + PORTS[i] + '/profit/?val=' + v + '&st=' + s, { mode: 'no-cors' }).catch(function(){});\n" +
-
-                "  }\n" +
-
-                "}\n" +
-
-                "chrome.runtime.onMessage.addListener(function(msg) {\n" +
-
-                "  if (msg && msg.st !== undefined) {\n" +
-
-                "    sendToHud(msg.val, msg.st);\n" +
-
-                "  }\n" +
-
-                "});\n";
-
-            string contentJs = "(function() {\n" +
-
-                "  const S = \"#friendslist-container > div > div.chat_main_flex.displayRow.Panel.Focusable > div.DropTarget.friendsListContainer.fullheight.Panel.Focusable > div > div.friendListHeaderContainer.titleBarContainer > div.currentUserContainer.ingame > div > div.labelHolder.ingame > div._9lhfreYH7b4- > div:nth-child(2)\";\n" +
-
-                "  const PORTS = [27060, 49512, 49513];\n" +
-
-                "  function sendData(val, st) {\n" +
-
-                "    const v = encodeURIComponent(val || '');\n" +
-
-                "    const s = encodeURIComponent(st || '');\n" +
-
-                "    for (let i = 0; i < PORTS.length; i++) {\n" +
-
-                "      fetch('http://127.0.0.1:' + PORTS[i] + '/profit/?val=' + v + '&st=' + s, { mode: 'no-cors' }).catch(function(){});\n" +
-
-                "    }\n" +
-
-                "    try { chrome.runtime.sendMessage({ val: val, st: st }); } catch(e) {}\n" +
-
-                "  }\n" +
-
-                "  function checkStatus() {\n" +
-
-                "    const isLogin = window.location.href.indexOf('/login') >= 0 || document.querySelector('input[type=\"password\"]') !== null;\n" +
-
-                "    if (isLogin && !document.querySelector('.currentUserContainer')) {\n" +
-
-                "      sendData('', 'login_required');\n" +
-
-                "      return;\n" +
-
-                "    }\n" +
-
-                "    let txt = '';\n" +
-
-                "    let el = document.querySelector(S);\n" +
-
-                "    if (el && el.innerText && el.innerText.trim()) { txt = el.innerText.trim(); }\n" +
-
-                "    else {\n" +
-
-                "      const userBox = document.querySelector('.currentUserContainer.ingame') || document.querySelector('.currentUserContainer');\n" +
-
-                "      if (userBox) {\n" +
-
-                "        const divs = userBox.querySelectorAll('div, span');\n" +
-
-                "        for (let i = 0; i < divs.length; i++) {\n" +
-
-                "          const t = (divs[i].innerText || '').trim();\n" +
-
-                "          if (/^[+-]?\\s*\\$?[\\d,]+/.test(t)) { txt = t; break; }\n" +
-
-                "        }\n" +
-
-                "      }\n" +
-
-                "    }\n" +
-
-                "    if (txt) {\n" +
-
-                "      sendData(txt, 'profit');\n" +
-
-                "    } else if (document.querySelector('.currentUserContainer') || document.querySelector('#friendslist-container')) {\n" +
-
-                "      sendData('$0', 'logged_in');\n" +
-
-                "    } else {\n" +
-
-                "      sendData('', 'connecting');\n" +
-
-                "    }\n" +
-
-                "  }\n" +
-
-                "  setInterval(checkStatus, 1000);\n" +
-
-                "  checkStatus();\n" +
-
-                "})();";
-
+            string defaultDir = System.IO.Path.Combine(ProfileDir, "Default");
+            if (!System.IO.Directory.Exists(defaultDir))
+            {
+                System.IO.Directory.CreateDirectory(defaultDir);
+            }
             var utf8NoBom = new System.Text.UTF8Encoding(false);
-
-            System.IO.File.WriteAllText(manifestPath, manifestJson, utf8NoBom);
-
-            System.IO.File.WriteAllText(bgPath, bgJs, utf8NoBom);
-
-            System.IO.File.WriteAllText(contentPath, contentJs, utf8NoBom);
-
+            string[] prefFiles = new string[]
+            {
+                System.IO.Path.Combine(defaultDir, "Preferences"),
+                System.IO.Path.Combine(defaultDir, "Secure Preferences")
+            };
+            foreach (string file in prefFiles)
+            {
+                try
+                {
+                    if (!System.IO.File.Exists(file))
+                    {
+                        if (file.EndsWith("Preferences") && !file.EndsWith("Secure Preferences"))
+                        {
+                            System.IO.File.WriteAllText(file, "{\"extensions\":{\"ui\":{\"developer_mode\":true}}}", utf8NoBom);
+                        }
+                        continue;
+                    }
+                    string content = System.IO.File.ReadAllText(file, System.Text.Encoding.UTF8);
+                    if (string.IsNullOrEmpty(content)) continue;
+                    string updated = content;
+                    updated = updated.Replace("\"developer_mode\":false", "\"developer_mode\":true");
+                    updated = updated.Replace("\"developer_mode\": false", "\"developer_mode\": true");
+                    updated = System.Text.RegularExpressions.Regex.Replace(
+                        updated,
+                        "\"disable_reasons\"\\s*:\\s*\\[[^\\]]+\\]",
+                        "\"disable_reasons\":[],\"state\":1"
+                    );
+                    updated = System.Text.RegularExpressions.Regex.Replace(
+                        updated,
+                        "\"state\"\\s*:\\s*0",
+                        "\"state\":1"
+                    );
+                    if (updated != content)
+                    {
+                        System.IO.File.WriteAllText(file, updated, utf8NoBom);
+                    }
+                }
+                catch { }
+            }
         }
-
         catch { }
+    }
 
+    public static void EnsureExtensionFiles()
+    {
+        try
+        {
+            string ext = ExtensionDir;
+            string manifestPath = System.IO.Path.Combine(ext, "manifest.json");
+            string bgPath = System.IO.Path.Combine(ext, "background.js");
+            string contentPath = System.IO.Path.Combine(ext, "content.js");
+            string manifestJson = "{\n" +
+                "  \"manifest_version\": 3,\n" +
+                "  \"name\": \"WARDOGS Auto Sync\",\n" +
+                "  \"version\": \"1.2\",\n" +
+                "  \"host_permissions\": [\"http://127.0.0.1/*\", \"http://localhost/*\"],\n" +
+                "  \"background\": {\n" +
+                "    \"service_worker\": \"background.js\"\n" +
+                "  },\n" +
+                "  \"content_scripts\": [{\n" +
+                "    \"matches\": [\"https://steamcommunity.com/*\", \"https://login.steampowered.com/*\", \"https://*.steampowered.com/*\"],\n" +
+                "    \"js\": [\"content.js\"],\n" +
+                "    \"run_at\": \"document_idle\",\n" +
+                "    \"all_frames\": false\n" +
+                "  }]\n" +
+                "}";
+            string bgJs = "const PORTS = [27060, 49512, 49513];\n" +
+                "function sendToHud(val, st) {\n" +
+                "  const v = encodeURIComponent(val || '');\n" +
+                "  const s = encodeURIComponent(st || '');\n" +
+                "  for (let i = 0; i < PORTS.length; i++) {\n" +
+                "    fetch('http://127.0.0.1:' + PORTS[i] + '/profit/?val=' + v + '&st=' + s, { mode: 'no-cors' }).catch(function(){});\n" +
+                "  }\n" +
+                "}\n" +
+                "chrome.runtime.onMessage.addListener(function(msg) {\n" +
+                "  if (msg && msg.st !== undefined) {\n" +
+                "    sendToHud(msg.val, msg.st);\n" +
+                "  }\n" +
+                "});\n";
+            string contentJs = "(function() {\n" +
+                "  if (window !== window.top) return;\n" +
+                "  const PORTS = [27060, 49512, 49513];\n" +
+                "  const S = \"#friendslist-container > div > div.chat_main_flex.displayRow.Panel.Focusable > div.DropTarget.friendsListContainer.fullheight.Panel.Focusable > div > div.friendListHeaderContainer.titleBarContainer > div.currentUserContainer.ingame > div > div.labelHolder.ingame > div._9lhfreYH7b4- > div:nth-child(2)\";\n" +
+                "  function sendData(val, st) {\n" +
+                "    try {\n" +
+                "      if (st === 'profit' && val) { document.title = 'Steam [WD:' + val + ']'; }\n" +
+                "      else if (st === 'logged_in') { document.title = 'Steam [WD:메인메뉴]'; }\n" +
+                "      else if (st === 'login_required') { document.title = 'Steam [WD:LOGIN]'; }\n" +
+                "    } catch(e) {}\n" +
+                "    try { chrome.runtime.sendMessage({ val: val || '', st: st || '' }); } catch(e) {}\n" +
+                "    try {\n" +
+                "      const v = encodeURIComponent(val || '');\n" +
+                "      const s = encodeURIComponent(st || '');\n" +
+                "      for (let i = 0; i < PORTS.length; i++) {\n" +
+                "        fetch('http://127.0.0.1:' + PORTS[i] + '/profit/?val=' + v + '&st=' + s, { mode: 'no-cors' }).catch(function(){});\n" +
+                "      }\n" +
+                "    } catch(e) {}\n" +
+                "  }\n" +
+                "  function checkStatus() {\n" +
+                "    const href = window.location.href || '';\n" +
+                "    const hasChatUi = !!(document.querySelector('.currentUserContainer') || document.querySelector('#friendslist-container') || document.querySelector('.friendsListContainer') || document.querySelector('.chat_main_flex'));\n" +
+                "    const isLogin = (href.indexOf('/login') >= 0 || href.indexOf('login.steampowered.com') >= 0 || document.querySelector('input[type=\"password\"]') !== null) && !hasChatUi;\n" +
+                "    if (isLogin) {\n" +
+                "      sendData('', 'login_required');\n" +
+                "      return;\n" +
+                "    }\n" +
+                "    if (window.location.hostname === 'steamcommunity.com' && window.location.pathname.indexOf('/chat') !== 0 && !isLogin) {\n" +
+                "      const isLoggedOnCommunity = !!(document.querySelector('#account_pulldown') || document.querySelector('.user_avatar') || document.querySelector('.playerAvatar') || window.location.pathname.indexOf('/profiles/') === 0 || window.location.pathname.indexOf('/id/') === 0);\n" +
+                "      if (isLoggedOnCommunity) {\n" +
+                "        sendData('메인메뉴', 'logged_in');\n" +
+                "        window.location.replace('https://steamcommunity.com/chat?l=koreana');\n" +
+                "        return;\n" +
+                "      }\n" +
+                "    }\n" +
+                "    let txt = '';\n" +
+                "    let el = document.querySelector(S);\n" +
+                "    if (el && el.innerText && /^[+-]?\\s*\\$?[\\d,]+/.test(el.innerText.trim())) { txt = el.innerText.trim(); }\n" +
+                "    else {\n" +
+                "      const userBox = document.querySelector('.currentUserContainer.ingame .labelHolder') || document.querySelector('.currentUserContainer.ingame');\n" +
+                "      if (userBox) {\n" +
+                "        const divs = userBox.querySelectorAll('div, span');\n" +
+                "        for (let i = 0; i < divs.length; i++) {\n" +
+                "          if (divs[i].classList && divs[i].classList.contains('persona')) continue;\n" +
+                "          const t = (divs[i].innerText || '').trim();\n" +
+                "          if (/^[+-]?\\s*\\$[\\d,]+/.test(t) || /^[+-]\\s*\\$?[\\d,]+$/.test(t)) { txt = t; break; }\n" +
+                "        }\n" +
+                "      }\n" +
+                "    }\n" +
+                "    if (txt) {\n" +
+                "      sendData(txt, 'profit');\n" +
+                "    } else if (hasChatUi) {\n" +
+                "      sendData('메인메뉴', 'logged_in');\n" +
+                "    } else {\n" +
+                "      sendData('', 'connecting');\n" +
+                "    }\n" +
+                "  }\n" +
+                "  setInterval(checkStatus, 1000);\n" +
+                "  checkStatus();\n" +
+                "})();";
+            var utf8NoBom = new System.Text.UTF8Encoding(false);
+            System.IO.File.WriteAllText(manifestPath, manifestJson, utf8NoBom);
+            System.IO.File.WriteAllText(bgPath, bgJs, utf8NoBom);
+            System.IO.File.WriteAllText(contentPath, contentJs, utf8NoBom);
+        }
+        catch { }
+    }
+
+    private void CheckEdgeWindowTitleFallback()
+    {
+        try
+        {
+            EnumWindows(delegate (IntPtr hWnd, IntPtr lParam)
+            {
+                try
+                {
+                    int len = GetWindowTextLength(hWnd);
+                    if (len <= 0) return true;
+                    var sb = new System.Text.StringBuilder(len + 1);
+                    GetWindowText(hWnd, sb, sb.Capacity);
+                    string title = sb.ToString();
+                    if (string.IsNullOrEmpty(title)) return true;
+
+                    int wdIdx = title.IndexOf("[WD:", StringComparison.Ordinal);
+                    if (wdIdx >= 0)
+                    {
+                        int endIdx = title.IndexOf("]", wdIdx);
+                        if (endIdx > wdIdx + 4)
+                        {
+                            string tag = title.Substring(wdIdx + 4, endIdx - (wdIdx + 4)).Trim();
+                            lock (_lock)
+                            {
+                                if (tag == "LOGIN")
+                                {
+                                    if ((DateTime.Now - _lastHttpReceived).TotalSeconds > 3 || _curState == "login_required")
+                                    {
+                                        _curState = "login_required";
+                                        _curVal = "";
+                                        _lastReceived = DateTime.Now;
+                                        _hasReceivedAnyData = true;
+                                        SaveSyncState("login_required", "");
+                                    }
+                                }
+                                else if (tag == "메인메뉴" || tag == "메인 메뉴" || tag == "MAIN")
+                                {
+                                    _curVal = "메인메뉴";
+                                    _curState = "logged_in";
+                                    _lastReceived = DateTime.Now;
+                                    _hasReceivedAnyData = true;
+                                    SaveSyncState("logged_in", "메인메뉴");
+                                }
+                                else
+                                {
+                                    var m = System.Text.RegularExpressions.Regex.Match(tag, @"([+-]?\s*\$?[\d,]+)");
+                                    if (m.Success)
+                                    {
+                                        string clean = m.Groups[1].Value.Replace(" ", "");
+                                        if (IsZeroCurrency(clean))
+                                        {
+                                            _curVal = "$0";
+                                            _curState = "zero";
+                                        }
+                                        else
+                                        {
+                                            _curVal = clean;
+                                            _curState = clean.Contains("-") ? "loss" : "profit";
+                                        }
+                                        _lastReceived = DateTime.Now;
+                                        _hasReceivedAnyData = true;
+                                        SaveSyncState(_curState, _curVal);
+                                    }
+                                }
+                            }
+                            return false;
+                        }
+                    }
+                    else if (title.Equals("친구 및 채팅", StringComparison.Ordinal) || title.StartsWith("친구 및 채팅 -", StringComparison.Ordinal))
+                    {
+                        lock (_lock)
+                        {
+                            if ((DateTime.Now - _lastHttpReceived).TotalSeconds > 4)
+                            {
+                                if (string.IsNullOrEmpty(_curVal)) _curVal = "메인메뉴";
+                                if (_curState == "login_required" || _curState == "frontend" || _curState == "connecting")
+                                {
+                                    _curState = "logged_in";
+                                }
+                                _lastReceived = DateTime.Now;
+                                _hasReceivedAnyData = true;
+                                SaveSyncState(_curState, _curVal);
+                            }
+                        }
+                    }
+                    else if (title.Equals("Steam에 로그인", StringComparison.Ordinal) || title.StartsWith("Steam에 로그인 -", StringComparison.Ordinal))
+                    {
+                        lock (_lock)
+                        {
+                            if ((DateTime.Now - _lastHttpReceived).TotalSeconds > 4)
+                            {
+                                _curState = "login_required";
+                                _curVal = "";
+                                _lastReceived = DateTime.Now;
+                                _hasReceivedAnyData = true;
+                                SaveSyncState("login_required", "");
+                            }
+                        }
+                    }
+                }
+                catch { }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
     }
 
     public static bool IsEdgeAppRunning()
-
     {
-
         try
-
         {
-
             if (_edgeProcess != null && !_edgeProcess.HasExited)
-
             {
-
                 return true;
-
             }
-
             using (var searcher = new System.Management.ManagementObjectSearcher(
-
                 "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
-
             {
-
                 foreach (System.Management.ManagementObject obj in searcher.Get())
-
                 {
-
                     object cmdObj = obj["CommandLine"];
-
                     if (cmdObj != null)
-
                     {
-
                         string cmd = cmdObj.ToString();
-
                         if (cmd.IndexOf("WardogsSteamProfile", StringComparison.OrdinalIgnoreCase) >= 0 &&
-
                             cmd.IndexOf("--type=", StringComparison.OrdinalIgnoreCase) < 0)
-
                         {
-
                             int pid = Convert.ToInt32(obj["ProcessId"]);
-
                             try { _edgeProcess = System.Diagnostics.Process.GetProcessById(pid); } catch { }
-
                             return true;
-
                         }
-
                     }
-
                 }
-
             }
-
         }
-
         catch { }
-
         return false;
-
     }
 
     public static void FocusExistingEdgeApp()
-
     {
-
         try
-
         {
-
             var procs = System.Diagnostics.Process.GetProcessesByName("msedge");
-
             foreach (var p in procs)
-
             {
-
                 try
-
                 {
-
                     IntPtr hwnd = p.MainWindowHandle;
-
                     if (hwnd != IntPtr.Zero)
-
                     {
-
                         string title = p.MainWindowTitle;
-
-                        if (!string.IsNullOrEmpty(title) && (title.IndexOf("Steam", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("친구", StringComparison.OrdinalIgnoreCase) >= 0))
-
+                        if (!string.IsNullOrEmpty(title) && (title.IndexOf("Steam", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("친구", StringComparison.OrdinalIgnoreCase) >= 0 || title.IndexOf("로그인", StringComparison.OrdinalIgnoreCase) >= 0))
                         {
-
                             ShowWindow(hwnd, 9); // SW_RESTORE
-
                             SetForegroundWindow(hwnd);
-
                             return;
-
                         }
-
                     }
-
                 }
-
                 catch { }
-
             }
-
         }
-
         catch { }
-
     }
 
     public static void KillExistingEdgeApp()
-
     {
-
         try
-
         {
-
             var pidsToKill = new System.Collections.Generic.List<int>();
-
             using (var searcher = new System.Management.ManagementObjectSearcher(
-
                 "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = 'msedge.exe'"))
-
             {
-
                 foreach (System.Management.ManagementObject obj in searcher.Get())
-
                 {
-
                     object cmdObj = obj["CommandLine"];
-
                     if (cmdObj != null && cmdObj.ToString().IndexOf("WardogsSteamProfile", StringComparison.OrdinalIgnoreCase) >= 0)
-
                     {
-
                         pidsToKill.Add(Convert.ToInt32(obj["ProcessId"]));
-
                     }
-
                 }
-
             }
-
             foreach (int pid in pidsToKill)
-
             {
-
                 try
-
                 {
-
                     var proc = System.Diagnostics.Process.GetProcessById(pid);
-
                     proc.Kill();
-
                     proc.WaitForExit(1000);
-
                 }
-
                 catch { }
-
             }
-
+            _edgeProcess = null;
         }
-
         catch { }
-
     }
 
-        public static void LaunchEdgeApp(bool showNormalWindow)
-
+    public static void LaunchEdgeApp(bool showNormalWindow)
     {
-
         try
-
         {
-
             if (showNormalWindow)
-
             {
-
                 KillExistingEdgeApp();
-
+                System.Threading.Thread.Sleep(250);
             }
-
             else
-
             {
-
                 if (IsEdgeAppRunning())
-
                 {
-
                     return;
-
                 }
-
             }
-
+            EnsureDeveloperModeInProfile();
             EnsureExtensionFiles();
-
             string edge = FindEdgeExe();
-
             string profile = ProfileDir;
-
             string ext = ExtensionDir;
-
             string args = string.Format(
-
-                "--user-data-dir=\"{0}\" --load-extension=\"{1}\" --no-first-run --no-default-browser-check --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --app=https://steamcommunity.com/chat",
-
+                "--user-data-dir=\"{0}\" --load-extension=\"{1}\" --no-first-run --no-default-browser-check --disable-extensions-file-access-check --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-features=BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights,PrivateNetworkAccessRespectPreflightResults,LocalNetworkAccessCheck,DisableUnsupportedDeveloperExtensions,ExtensionDisableUnsupportedDeveloper --lang=ko-KR --app=https://steamcommunity.com/chat?l=koreana",
                 profile, ext
-
             );
-
             var psi = new System.Diagnostics.ProcessStartInfo(edge, args);
-
             psi.WindowStyle = showNormalWindow ? System.Diagnostics.ProcessWindowStyle.Normal : System.Diagnostics.ProcessWindowStyle.Minimized;
-
+            _lastLaunchTime = DateTime.Now;
             _edgeProcess = System.Diagnostics.Process.Start(psi);
-
         }
-
         catch { }
-
     }
 
-        public static void ResetSteamLogin()
-
+    public static void ResetSteamLogin()
     {
-
         try
-
         {
-
             KillExistingEdgeApp();
-
             System.Threading.Thread.Sleep(500);
-
+            try { if (System.IO.File.Exists(StateFilePath)) System.IO.File.Delete(StateFilePath); } catch { }
             string profile = ProfileDir;
-
             string defaultDir = System.IO.Path.Combine(profile, "Default");
-
             for (int r = 0; r < 5; r++)
-
             {
-
                 if (!System.IO.Directory.Exists(defaultDir)) break;
-
                 try
-
                 {
-
                     System.IO.Directory.Delete(defaultDir, true);
-
                     break;
-
                 }
-
                 catch
-
                 {
-
                     KillExistingEdgeApp();
-
                     System.Threading.Thread.Sleep(300);
-
                 }
-
             }
-
+            EnsureDeveloperModeInProfile();
             System.Windows.Forms.MessageBox.Show(
-
                 "스팀 로그인 정보가 초기화되었습니다.\n새 창에서 로그인하면 실시간 동기화가 다시 시작됩니다.",
-
                 "초기화 완료",
-
                 System.Windows.Forms.MessageBoxButtons.OK,
-
                 System.Windows.Forms.MessageBoxIcon.Information
-
             );
-
             LaunchEdgeApp(true);
-
         }
-
         catch (Exception ex)
-
         {
-
             System.Windows.Forms.MessageBox.Show("초기화 오류: " + ex.Message, "오류");
-
         }
-
     }
 
     public bool IsWardogsRunning
-
     {
-
         get
-
         {
-
             try
-
             {
-
                 var procs = System.Diagnostics.Process.GetProcessesByName("WardogsClient-Win64-Shipping");
-
                 return procs != null && procs.Length > 0;
-
             }
-
             catch { return true; }
-
         }
-
     }
 
     public SteamWebProfitReader(int primaryPort, int relayPort = 0)
-
     {
-
         _primaryPort = primaryPort;
-
         _relayPort = relayPort;
-
+        LoadInitialSyncState();
         StartListener();
-
         System.Threading.ThreadPool.QueueUserWorkItem((_) =>
-
         {
-
-            System.Threading.Thread.Sleep(1500);
-
+            System.Threading.Thread.Sleep(800);
             if (!IsEdgeAppRunning())
-
             {
-
                 LaunchEdgeApp(false);
-
             }
-
         });
-
         _watchdogThread = new System.Threading.Thread(WatchdogLoop);
-
         _watchdogThread.IsBackground = true;
-
         _watchdogThread.Name = "EdgeKeepAliveWatchdog";
-
         _watchdogThread.Start();
-
     }
 
     private void WatchdogLoop()
-
     {
-
         while (_running)
-
         {
-
-            System.Threading.Thread.Sleep(5000);
-
+            System.Threading.Thread.Sleep(2500);
             if (!_running) break;
-
-            if (!IsEdgeAppRunning())
-
+            try
             {
-
-                if (_hasReceivedAnyData && (DateTime.Now - _lastReceived).TotalSeconds > 15)
-
+                CheckEdgeWindowTitleFallback();
+                bool edgeRunning = IsEdgeAppRunning();
+                if (!edgeRunning)
                 {
-
-                    LaunchEdgeApp(false);
-
+                    if ((DateTime.Now - _lastLaunchTime).TotalSeconds >= 4)
+                    {
+                        LaunchEdgeApp(false);
+                    }
                 }
-
+                else
+                {
+                    double sinceLaunch = (DateTime.Now - _lastLaunchTime).TotalSeconds;
+                    double sinceRecv = (_lastReceived == DateTime.MinValue) ? sinceLaunch : (DateTime.Now - _lastReceived).TotalSeconds;
+                    double sinceHttp = (_lastHttpReceived == DateTime.MinValue) ? sinceLaunch : (DateTime.Now - _lastHttpReceived).TotalSeconds;
+                    if (sinceLaunch > 20 && sinceRecv > 20 && sinceHttp > 20)
+                    {
+                        KillExistingEdgeApp();
+                        System.Threading.Thread.Sleep(300);
+                        LaunchEdgeApp(false);
+                    }
+                }
             }
-
+            catch { }
         }
-
     }
 
     private void StartListener()
-
     {
-
         int[] portsToTry = new int[] { 27060, 49512, 49513 };
-
         for (int retry = 0; retry < 3; retry++)
-
         {
-
             foreach (int p in portsToTry)
-
             {
-
                 try
-
                 {
-
                     var l = new System.Net.HttpListener();
-
                     l.Prefixes.Add(string.Format("http://127.0.0.1:{0}/", p));
-
                     l.Prefixes.Add(string.Format("http://127.0.0.1:{0}/profit/", p));
-
                     l.Start();
-
                     _listener = l;
-
                     _running = true;
-
                     _listenThread = new System.Threading.Thread(ListenLoop);
-
                     _listenThread.IsBackground = true;
-
                     _listenThread.Name = "SteamWebProfitReader_" + p;
-
                     _listenThread.Start();
-
                     return;
-
                 }
-
                 catch { }
-
             }
-
             System.Threading.Thread.Sleep(300);
-
         }
-
     }
 
     private void ListenLoop()
-
     {
-
         while (_running && _listener != null && _listener.IsListening)
-
         {
-
             try
-
             {
-
                 var context = _listener.GetContext();
-
                 System.Threading.ThreadPool.QueueUserWorkItem(ProcessRequest, context);
-
             }
-
             catch
-
             {
-
                 if (!_running) break;
-
             }
-
         }
-
     }
 
-        private void ProcessRequest(object state)
-
+    private static string ExtractUtf8QueryParam(string query, string key)
     {
-
-        try
-
+        if (string.IsNullOrEmpty(query)) return "";
+        string q = query.StartsWith("?") ? query.Substring(1) : query;
+        string[] pairs = q.Split('&');
+        string prefix = key + "=";
+        for (int i = 0; i < pairs.Length; i++)
         {
-
-            var context = (System.Net.HttpListenerContext)state;
-
-            var req = context.Request;
-
-            var resp = context.Response;
-
-            resp.Headers.Add("Access-Control-Allow-Origin", "*");
-
-            resp.Headers.Add("Access-Control-Allow-Methods", "GET, OPTIONS");
-
-            resp.Headers.Add("Access-Control-Allow-Headers", "*");
-
-            resp.Headers.Add("Access-Control-Allow-Private-Network", "true");
-
-            if (req.HttpMethod == "OPTIONS")
-
+            if (pairs[i].StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-
-                resp.StatusCode = 204;
-
-                resp.Close();
-
-                return;
-
+                string encoded = pairs[i].Substring(prefix.Length).Replace("+", "%20");
+                try { return System.Uri.UnescapeDataString(encoded); } catch { return ""; }
             }
-
-            string rawVal = req.QueryString["val"] ?? "";
-
-            string st = req.QueryString["st"] ?? "frontend";
-
-            string fac = req.QueryString["fac"] ?? "";
-
-            string cleanVal = rawVal;
-
-            if (!string.IsNullOrEmpty(rawVal))
-
-            {
-
-                var match = System.Text.RegularExpressions.Regex.Match(rawVal, @"([+-]?\s*\$?[\d,]+)");
-
-                if (match.Success)
-
-                {
-
-                    cleanVal = match.Groups[1].Value.Replace(" ", "");
-
-                }
-
-            }
-
-            lock (_lock)
-
-            {
-
-                if (st == "login_required")
-
-                {
-
-                    _curState = "login_required";
-
-                    _curVal = "";
-
-                    _lastReceived = DateTime.Now;
-
-                    _hasReceivedAnyData = true;
-
-                }
-
-                else if (st == "logged_in")
-
-                {
-
-                    _curState = "logged_in";
-
-                    if (string.IsNullOrEmpty(_curVal)) _curVal = "$0";
-
-                    _lastReceived = DateTime.Now;
-
-                    _hasReceivedAnyData = true;
-
-                }
-
-                else if (st == "connecting")
-
-                {
-
-                    _curState = "connecting";
-
-                    _lastReceived = DateTime.Now;
-
-                    _hasReceivedAnyData = true;
-
-                }
-
-                else
-
-                {
-
-                    if (!string.IsNullOrEmpty(cleanVal))
-
-                    {
-
-                        _curVal = cleanVal;
-
-                        _curState = st;
-
-                        _curFaction = fac;
-
-                        _hasReceivedAnyData = true;
-
-                    }
-
-                    _lastReceived = DateTime.Now;
-
-                }
-
-            }
-
-            byte[] buf = System.Text.Encoding.UTF8.GetBytes("OK");
-
-            resp.ContentType = "text/plain";
-
-            resp.ContentLength64 = buf.Length;
-
-            resp.OutputStream.Write(buf, 0, buf.Length);
-
-            resp.OutputStream.Close();
-
         }
+        return "";
+    }
 
+    private void ProcessRequest(object state)
+    {
+        try
+        {
+            var context = (System.Net.HttpListenerContext)state;
+            var req = context.Request;
+            var resp = context.Response;
+            resp.Headers.Add("Access-Control-Allow-Origin", "*");
+            resp.Headers.Add("Access-Control-Allow-Methods", "GET, OPTIONS");
+            resp.Headers.Add("Access-Control-Allow-Headers", "*");
+            resp.Headers.Add("Access-Control-Allow-Private-Network", "true");
+            if (req.HttpMethod == "OPTIONS")
+            {
+                resp.StatusCode = 204;
+                resp.Close();
+                return;
+            }
+            string rawQuery = req.Url != null ? req.Url.Query : "";
+            string rawVal = ExtractUtf8QueryParam(rawQuery, "val");
+            string st = ExtractUtf8QueryParam(rawQuery, "st");
+            if (string.IsNullOrEmpty(st)) st = "frontend";
+            string fac = ExtractUtf8QueryParam(rawQuery, "fac");
+            string cleanVal = "";
+            if (!string.IsNullOrEmpty(rawVal))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(rawVal, @"([+-]?\s*\$?[\d,]+)");
+                if (match.Success)
+                {
+                    cleanVal = match.Groups[1].Value.Replace(" ", "");
+                }
+            }
+            if (string.IsNullOrEmpty(cleanVal) && st == "profit")
+            {
+                st = "logged_in";
+            }
+            lock (_lock)
+            {
+                _lastHttpReceived = DateTime.Now;
+                if (st == "login_required")
+                {
+                    _curState = "login_required";
+                    _curVal = "";
+                    _lastReceived = DateTime.Now;
+                    _hasReceivedAnyData = true;
+                    SaveSyncState("login_required", "");
+                }
+                else if (st == "logged_in" || st == "frontend")
+                {
+                    _curState = "logged_in";
+                    _curVal = "메인메뉴";
+                    _lastReceived = DateTime.Now;
+                    _hasReceivedAnyData = true;
+                    SaveSyncState("logged_in", "메인메뉴");
+                }
+                else if (st == "connecting")
+                {
+                    if (!_hasReceivedAnyData || _curState == "frontend")
+                    {
+                        _curState = "connecting";
+                    }
+                    _lastReceived = DateTime.Now;
+                }
+                else
+                {
+                    if (!string.IsNullOrEmpty(cleanVal))
+                    {
+                        if (IsZeroCurrency(cleanVal))
+                        {
+                            _curVal = "$0";
+                            _curState = "zero";
+                        }
+                        else
+                        {
+                            _curVal = cleanVal;
+                            _curState = cleanVal.Contains("-") ? "loss" : "profit";
+                        }
+                        _curFaction = fac;
+                        _hasReceivedAnyData = true;
+                        SaveSyncState(_curState, _curVal);
+                    }
+                    _lastReceived = DateTime.Now;
+                }
+            }
+            byte[] buf = System.Text.Encoding.UTF8.GetBytes("OK");
+            resp.ContentType = "text/plain";
+            resp.ContentLength64 = buf.Length;
+            resp.OutputStream.Write(buf, 0, buf.Length);
+            resp.OutputStream.Close();
+        }
         catch { }
-
     }
 
     public bool Poll(out string profitLossStr, out string stateStr, out string factionStr, out string gameStateStr, out ulong timestamp)
-
     {
-
         lock (_lock)
-
         {
-
             timestamp = (ulong)DateTime.UtcNow.Ticks;
-
             factionStr = _curFaction;
-
             gameStateStr = "playing";
-
-            if ((DateTime.Now - _lastReceived).TotalSeconds > 25 || _curState == "login_required" || !_hasReceivedAnyData)
-
+            if (_curState == "login_required" || !_hasReceivedAnyData || (DateTime.Now - _lastReceived).TotalSeconds > 60)
             {
-
                 profitLossStr = "스팀 로그인 필요";
-
                 stateStr = "login_required";
-
                 return false;
-
             }
-
             if (!string.IsNullOrEmpty(_curVal))
-
             {
-
                 profitLossStr = _curVal;
-
                 stateStr = _curState;
-
                 return true;
-
             }
-
             else
-
             {
-
-                profitLossStr = "$0";
-
+                profitLossStr = "메인메뉴";
                 stateStr = "logged_in";
-
                 return true;
-
             }
-
         }
-
     }
 
     public void Dispose()
-
     {
-
         _running = false;
-
         try { if (_listener != null && _listener.IsListening) _listener.Stop(); } catch { }
-
         try { if (_listener != null) _listener.Close(); } catch { }
-
         try { if (_listenThread != null) _listenThread.Abort(); } catch { }
-
         try { if (_watchdogThread != null) _watchdogThread.Abort(); } catch { }
-
         try { KillExistingEdgeApp(); } catch { }
-
     }
-
 }
+
+
+
+
 
 public class MainHudControlForm : Form
 
@@ -1602,7 +1471,7 @@ if (isHudVisible)
 
 {
 
-btnToggleHud.Text = "HUD 켜짐";
+btnToggleHud.Text = "HUD켜짐 (F7)";
 
 btnToggleHud.BackColor = Color.FromArgb(24, 64, 38);
 
@@ -1616,7 +1485,7 @@ else
 
 {
 
-btnToggleHud.Text = "HUD 꺼짐";
+btnToggleHud.Text = "HUD꺼짐 (F7)";
 
 btnToggleHud.BackColor = Color.FromArgb(22, 22, 26);
 
@@ -1630,7 +1499,7 @@ if (isClickThrough)
 
 {
 
-btnToggleLock.Text = "위치 잠금";
+btnToggleLock.Text = "위치 잠금 (F8)";
 
 btnToggleLock.BackColor = Color.FromArgb(62, 42, 18);
 
@@ -1728,7 +1597,31 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
 {
 
-    if (state == "loss" || profitLoss.Contains("-"))
+    if (profitLoss == "메인메뉴" || profitLoss == "메인 메뉴" || state == "logged_in" || state == "frontend")
+
+    {
+
+        sign = 0;
+
+        displayText = "메인메뉴";
+
+        hasLastAmount = false;
+
+        lastDeltaValue = 0;
+
+    }
+
+    else if (profitLoss == "$0" || profitLoss == "+$0" || profitLoss == "-$0" || state == "zero")
+
+    {
+
+        sign = 0;
+
+        displayText = "$0";
+
+    }
+
+    else if (state == "loss" || profitLoss.Contains("-"))
 
     {
 
@@ -1738,7 +1631,7 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
     }
 
-    else if (state == "profit" || profitLoss.Contains("+") || (!profitLoss.Contains("-") && profitLoss != "$0"))
+    else if (state == "profit" || profitLoss.Contains("+") || !profitLoss.Contains("-"))
 
     {
 
