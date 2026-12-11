@@ -2341,6 +2341,30 @@ private void ShowTodayHistoryPopup()
 
     historyPopupForm.TopMost = this.TopMost;
 
+    historyPopupForm.HandleCreated += (s, e) =>
+
+    {
+
+        try
+
+        {
+
+            int useDark = 1;
+
+            if (DwmSetWindowAttribute(historyPopupForm.Handle, 20, ref useDark, sizeof(int)) != 0)
+
+            {
+
+                DwmSetWindowAttribute(historyPopupForm.Handle, 19, ref useDark, sizeof(int));
+
+            }
+
+        }
+
+        catch { }
+
+    };
+
     lstHistory = new ListBox();
 
     lstHistory.Location = new Point(12, 12);
