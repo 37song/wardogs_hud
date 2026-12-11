@@ -2375,7 +2375,7 @@ private void ShowTodayHistoryPopup()
 
     historyPopupForm.Text = GetLiveHistoryTitle();
 
-    historyPopupForm.Size = new Size(340, 420);
+    historyPopupForm.Size = new Size(308, 420);
 
     historyPopupForm.StartPosition = FormStartPosition.Manual;
 
@@ -2421,7 +2421,7 @@ private void ShowTodayHistoryPopup()
 
     lstHistory.Location = new Point(12, 12);
 
-    lstHistory.Size = new Size(300, 290);
+    lstHistory.Size = new Size(268, 290);
 
     lstHistory.BackColor = Color.FromArgb(20, 22, 28);
 
@@ -2473,7 +2473,7 @@ private void ShowTodayHistoryPopup()
 
     lblHistorySummary.Location = new Point(12, 310);
 
-    lblHistorySummary.Size = new Size(300, 24);
+    lblHistorySummary.Size = new Size(268, 24);
 
     lblHistorySummary.TextAlign = ContentAlignment.MiddleLeft;
 
@@ -2487,7 +2487,7 @@ private void ShowTodayHistoryPopup()
 
     btnResetHistory.Location = new Point(12, 342);
 
-    btnResetHistory.Size = new Size(140, 30);
+    btnResetHistory.Size = new Size(128, 30);
 
     btnResetHistory.FlatStyle = FlatStyle.Flat;
 
@@ -2525,9 +2525,9 @@ private void ShowTodayHistoryPopup()
 
     btnCloseHistory.Text = "닫기";
 
-    btnCloseHistory.Location = new Point(172, 342);
+    btnCloseHistory.Location = new Point(152, 342);
 
-    btnCloseHistory.Size = new Size(140, 30);
+    btnCloseHistory.Size = new Size(128, 30);
 
     btnCloseHistory.FlatStyle = FlatStyle.Flat;
 
@@ -2569,7 +2569,7 @@ private void RefreshHistoryPopup()
 
         total += r.Amount;
 
-        lstHistory.Items.Add(string.Format("({0})  {1}판  {2}", r.TimeText, r.MatchNo, FormatSignedDollar(r.Amount)));
+        lstHistory.Items.Add(string.Format("{0}판  ({1})  {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
 
     }
 
