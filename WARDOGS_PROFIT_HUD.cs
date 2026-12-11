@@ -2561,7 +2561,7 @@ private void RefreshHistoryPopup()
 
     long total = 0;
 
-    for (int i = todayMatches.Count - 1; i >= 0; i--)
+    for (int i = 0; i < todayMatches.Count; i++)
 
     {
 
@@ -2569,7 +2569,7 @@ private void RefreshHistoryPopup()
 
         total += r.Amount;
 
-        lstHistory.Items.Add(string.Format("{0}판   {1}   ({2})", r.MatchNo, FormatSignedDollar(r.Amount), r.TimeText));
+        lstHistory.Items.Add(string.Format("({0})  {1}판  {2}", r.TimeText, r.MatchNo, FormatSignedDollar(r.Amount)));
 
     }
 
