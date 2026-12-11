@@ -1,4 +1,4 @@
-# WARDOGS_PROFIT_HUD v1.0.0
+# WARDOGS_PROFIT_HUD v1.1.0
 
 [![Release](https://img.shields.io/github/v/release/37song/wardogs_hud?color=brightgreen)](https://github.com/37song/wardogs_hud/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -19,6 +19,10 @@
    - 마우스 클릭 통과(Click-through) 지원으로 게임 플레이에 전혀 방해되지 않게 동작합니다.
 3. **간편한 계정 관리**
    - 부계정 등 다른 스팀 아이디로 변경할 때 `[스팀 로그인]` 버튼을 마우스 우클릭하여 손쉽게 재설정할 수 있습니다.
+4. **2줄 컴팩트 HUD & 오늘 기록 관리 *(v1.1.0 신규)***
+   - 인게임 HUD에서 **현재 판 실시간 수익**(1줄)과 **누적 수익 · 총 판수**(2줄)를 한눈에 확인할 수 있습니다.
+   - **`[오늘 기록]`** 버튼을 누르면 앱 바로 오른쪽에 판별 수익 내역(수익/손실 색상 구분, 누적·평균 요약, 기록 초기화) 팝업 창이 열립니다.
+   - 자정을 넘겨 새벽까지 플레이해도 기록이 끊기지 않으며, **마지막 활동 기준 6시간 이상 공백 시** 자동으로 새 세션으로 초기화됩니다. (`$0` 오기록 방지 및 메인메뉴 6초 확인 안전장치 적용)
 
 ---
 

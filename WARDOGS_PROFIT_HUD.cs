@@ -997,6 +997,35 @@ private long lastDeltaValue = 0;
 
 private DateTime lastDeltaTime = DateTime.MinValue;
 
+private class MatchProfitRecord
+{
+    public int MatchNo;
+    public long Amount;
+    public string TimeText;
+}
+
+private readonly List<MatchProfitRecord> todayMatches = new List<MatchProfitRecord>();
+
+private DateTime lastHistoryActivityTime = DateTime.MinValue;
+
+private bool inActiveMatch = false;
+
+private long activeMatchProfit = 0;
+
+private int activeMatchTicks = 0;
+
+private bool mainMenuWaiting = false;
+
+private DateTime mainMenuFirstSeenUtc = DateTime.MinValue;
+
+private Button btnTodayHistory;
+
+private Form historyPopupForm;
+
+private ListBox lstHistory;
+
+private Label lblHistorySummary;
+
 private Button btnToggleHud;
 
 private Button btnToggleLock;
@@ -1033,7 +1062,7 @@ this.FormBorderStyle = FormBorderStyle.FixedSingle;
 
 this.MaximizeBox = false;
 
-this.ClientSize = new Size(320, 276);
+this.ClientSize = new Size(320, 310);
 
 this.StartPosition = FormStartPosition.CenterScreen;
 
@@ -1090,6 +1119,8 @@ pollTimer.Start();
 hotkeyThread = new Thread(HotkeyLoop) { IsBackground = true };
 
 hotkeyThread.Start();
+
+LoadTodayHistory();
 
 PollTimer_Tick(null, EventArgs.Empty);
 
@@ -1183,7 +1214,7 @@ Font = new Font("맑은 고딕", 9f, FontStyle.Bold),
 
 Location = new Point(14, 72),
 
-Size = new Size(292, 138),
+Size = new Size(292, 172),
 
 ForeColor = Color.FromArgb(158, 164, 174)
 
@@ -1317,6 +1348,34 @@ Checked = true
 
 chkControlTopMost.CheckedChanged += (s, e) => { this.TopMost = chkControlTopMost.Checked; if (!suppressEvents) SaveSettings(); };
 
+btnTodayHistory = new Button()
+
+{
+
+Text = "오늘 기록 (0판 | $0)",
+
+Location = new Point(12, 134),
+
+Size = new Size(268, 28),
+
+Font = new Font("맑은 고딕", 8.5f, FontStyle.Bold),
+
+FlatStyle = FlatStyle.Flat,
+
+BackColor = Color.FromArgb(22, 24, 30),
+
+ForeColor = Color.FromArgb(175, 195, 220),
+
+Cursor = Cursors.Hand
+
+};
+
+btnTodayHistory.FlatAppearance.BorderColor = Color.FromArgb(52, 58, 70);
+
+btnTodayHistory.FlatAppearance.BorderSize = 1;
+
+btnTodayHistory.Click += (s, e) => ShowTodayHistoryPopup();
+
 grpControls.Controls.AddRange(new Control[]
 
 {
@@ -1325,7 +1384,7 @@ btnToggleHud, btnToggleLock,
 
 lblFont, numFontSize, lblOpacity, numOpacity,
 
-chkShowBox, chkControlTopMost
+chkShowBox, chkControlTopMost, btnTodayHistory
 
 });
 
@@ -1349,7 +1408,7 @@ this.Controls.Add(grpControls);
 
         btnSteamLogin.Size = new Size(292, 32);
 
-        btnSteamLogin.Location = new Point(14, 216);
+        btnSteamLogin.Location = new Point(14, 250);
 
         btnSteamLogin.Cursor = Cursors.Hand;
 
@@ -1387,7 +1446,7 @@ Font = new Font("맑은 고딕", 8.5f, FontStyle.Bold),
 
 ForeColor = Color.FromArgb(255, 238, 140),
 
-Location = new Point(14, 252),
+Location = new Point(14, 286),
 
 Size = new Size(292, 18),
 
@@ -1577,6 +1636,8 @@ private void PollTimer_Tick(object sender, EventArgs e)
 
 {
 
+EnsureSessionNotExpired();
+
 string profitLoss;
 
 string state;
@@ -1601,6 +1662,58 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
     {
 
+        if (inActiveMatch)
+
+        {
+
+            if (!mainMenuWaiting)
+
+            {
+
+                mainMenuWaiting = true;
+
+                mainMenuFirstSeenUtc = DateTime.UtcNow;
+
+            }
+
+            else if ((DateTime.UtcNow - mainMenuFirstSeenUtc).TotalSeconds >= 6.0)
+
+            {
+
+                if (activeMatchProfit != 0)
+
+                {
+
+                    MatchProfitRecord rec = new MatchProfitRecord();
+
+                    rec.MatchNo = todayMatches.Count + 1;
+
+                    rec.Amount = activeMatchProfit;
+
+                    rec.TimeText = DateTime.Now.ToString("HH:mm");
+
+                    todayMatches.Add(rec);
+
+                    lastHistoryActivityTime = DateTime.Now;
+
+                    SaveTodayHistory();
+
+                    RefreshHistoryPopup();
+
+                }
+
+                inActiveMatch = false;
+
+                activeMatchProfit = 0;
+
+                activeMatchTicks = 0;
+
+                mainMenuWaiting = false;
+
+            }
+
+        }
+
         sign = 0;
 
         displayText = "메인메뉴";
@@ -1615,9 +1728,17 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
     {
 
+        mainMenuWaiting = false;
+
         sign = 0;
 
         displayText = "$0";
+
+        inActiveMatch = true;
+
+        activeMatchTicks++;
+
+        activeMatchProfit = 0;
 
     }
 
@@ -1625,9 +1746,15 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
     {
 
+        mainMenuWaiting = false;
+
         sign = -1;
 
         displayText = profitLoss;
+
+        inActiveMatch = true;
+
+        activeMatchTicks++;
 
     }
 
@@ -1635,11 +1762,17 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
     {
 
+        mainMenuWaiting = false;
+
         sign = 1;
 
         string formatted = profitLoss.StartsWith("+") ? profitLoss : ("+" + profitLoss);
 
         displayText = formatted;
+
+        inActiveMatch = true;
+
+        activeMatchTicks++;
 
     }
 
@@ -1673,6 +1806,16 @@ if (TryExtractSignedAmount(profitLoss, sign, out parsedAmount))
 
 {
 
+    if (inActiveMatch)
+
+    {
+
+        activeMatchProfit = parsedAmount;
+
+        lastHistoryActivityTime = DateTime.Now;
+
+    }
+
     if (hasLastAmount && parsedAmount != lastAmountValue)
 
     {
@@ -1701,7 +1844,43 @@ if ((DateTime.UtcNow - lastDeltaTime).TotalSeconds <= 8.0 && lastDeltaValue != 0
 
 }
 
-UpdateHudDisplay(displayText, "", sign);
+long completedSum = 0;
+
+for (int i = 0; i < todayMatches.Count; i++)
+
+{
+
+    completedSum += todayMatches[i].Amount;
+
+}
+
+long liveTodayTotal = completedSum + (inActiveMatch ? activeMatchProfit : 0);
+
+int liveMatchCount = todayMatches.Count + ((inActiveMatch && activeMatchProfit != 0) ? 1 : 0);
+
+string todayTotalStr = FormatSignedDollar(liveTodayTotal);
+
+string todayLine = string.Format("{0} ({1}판)", todayTotalStr, liveMatchCount);
+
+int todaySign = liveTodayTotal > 0 ? 1 : (liveTodayTotal < 0 ? -1 : 0);
+
+if (btnTodayHistory != null)
+
+{
+
+    string btnText = string.Format("오늘 기록 ({0}판 | {1})", liveMatchCount, todayTotalStr);
+
+    if (btnTodayHistory.Text != btnText)
+
+    {
+
+        btnTodayHistory.Text = btnText;
+
+    }
+
+}
+
+UpdateHudDisplay(displayText, "", sign, todayLine, todaySign);
 
 }
 
@@ -1737,7 +1916,7 @@ return true;
 
 }
 
-private void UpdateHudDisplay(string mainText, string deltaText, int sign)
+private void UpdateHudDisplay(string mainText, string deltaText, int sign, string todayLine, int todaySign)
 
 {
 
@@ -1755,7 +1934,433 @@ else lblLiveValuePreview.ForeColor = Color.FromArgb(205, 212, 222);
 
 }
 
-hudOverlay.UpdateContent(mainText, deltaText, sign);
+hudOverlay.UpdateContent(mainText, deltaText, sign, todayLine, todaySign);
+
+}
+
+private static string FormatSignedDollar(long amount)
+
+{
+
+    if (amount > 0) return string.Format("+${0:N0}", amount);
+
+    if (amount < 0) return string.Format("-${0:N0}", Math.Abs(amount));
+
+    return "$0";
+
+}
+
+private string GetTodayHistoryFilePath()
+
+{
+
+    string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WardogsProfitHud");
+
+    if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+
+    return Path.Combine(dir, "today_history.txt");
+
+}
+
+private void EnsureSessionNotExpired()
+
+{
+
+    if (!inActiveMatch && todayMatches.Count > 0 && lastHistoryActivityTime != DateTime.MinValue)
+
+    {
+
+        if ((DateTime.Now - lastHistoryActivityTime).TotalHours >= 6.0)
+
+        {
+
+            todayMatches.Clear();
+
+            lastHistoryActivityTime = DateTime.MinValue;
+
+            SaveTodayHistory();
+
+            RefreshHistoryPopup();
+
+        }
+
+    }
+
+}
+
+private void LoadTodayHistory()
+
+{
+
+    todayMatches.Clear();
+
+    lastHistoryActivityTime = DateTime.MinValue;
+
+    try
+
+    {
+
+        string path = GetTodayHistoryFilePath();
+
+        if (!File.Exists(path)) return;
+
+        string[] lines = File.ReadAllLines(path, Encoding.UTF8);
+
+        if (lines.Length == 0) return;
+
+        string header = lines[0].Trim();
+
+        DateTime savedTime;
+
+        if (DateTime.TryParseExact(header, "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture, DateTimeStyles.None, out savedTime))
+
+        {
+
+            if ((DateTime.Now - savedTime).TotalHours >= 6.0) return;
+
+            lastHistoryActivityTime = savedTime;
+
+        }
+
+        else if (DateTime.TryParseExact(header, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out savedTime))
+
+        {
+
+            if (savedTime.Date != DateTime.Now.Date) return;
+
+            lastHistoryActivityTime = DateTime.Now;
+
+        }
+
+        else
+
+        {
+
+            return;
+
+        }
+
+        for (int i = 1; i < lines.Length; i++)
+
+        {
+
+            string line = lines[i].Trim();
+
+            if (string.IsNullOrEmpty(line)) continue;
+
+            string[] parts = line.Split('|');
+
+            if (parts.Length >= 3)
+
+            {
+
+                int no;
+
+                long amt;
+
+                if (int.TryParse(parts[0], out no) && long.TryParse(parts[1], out amt) && amt != 0)
+
+                {
+
+                    MatchProfitRecord rec = new MatchProfitRecord();
+
+                    rec.MatchNo = todayMatches.Count + 1;
+
+                    rec.Amount = amt;
+
+                    rec.TimeText = parts[2];
+
+                    todayMatches.Add(rec);
+
+                }
+
+            }
+
+        }
+
+    }
+
+    catch { }
+
+}
+
+private void SaveTodayHistory()
+
+{
+
+    try
+
+    {
+
+        string path = GetTodayHistoryFilePath();
+
+        List<string> lines = new List<string>();
+
+        DateTime stamp = lastHistoryActivityTime == DateTime.MinValue ? DateTime.Now : lastHistoryActivityTime;
+
+        lines.Add(stamp.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
+
+        for (int i = 0; i < todayMatches.Count; i++)
+
+        {
+
+            MatchProfitRecord r = todayMatches[i];
+
+            lines.Add(string.Format("{0}|{1}|{2}", r.MatchNo, r.Amount, r.TimeText));
+
+        }
+
+        File.WriteAllLines(path, lines.ToArray(), Encoding.UTF8);
+
+    }
+
+    catch { }
+
+}
+
+private void PositionHistoryPopupNextToParent()
+
+{
+
+    if (historyPopupForm == null || historyPopupForm.IsDisposed) return;
+
+    Rectangle workArea = Screen.FromControl(this).WorkingArea;
+
+    int x = this.Right + 4;
+
+    if (x + historyPopupForm.Width > workArea.Right)
+
+    {
+
+        int leftCandidate = this.Left - historyPopupForm.Width - 4;
+
+        x = (leftCandidate >= workArea.Left) ? leftCandidate : (workArea.Right - historyPopupForm.Width);
+
+    }
+
+    int y = Math.Max(workArea.Top, Math.Min(this.Top, workArea.Bottom - historyPopupForm.Height));
+
+    historyPopupForm.Location = new Point(x, y);
+
+}
+
+private void ShowTodayHistoryPopup()
+
+{
+
+    if (historyPopupForm != null && !historyPopupForm.IsDisposed)
+
+    {
+
+        RefreshHistoryPopup();
+
+        PositionHistoryPopupNextToParent();
+
+        historyPopupForm.BringToFront();
+
+        historyPopupForm.Activate();
+
+        return;
+
+    }
+
+    historyPopupForm = new Form();
+
+    historyPopupForm.Text = "오늘 기록";
+
+    historyPopupForm.Size = new Size(340, 420);
+
+    historyPopupForm.StartPosition = FormStartPosition.Manual;
+
+    PositionHistoryPopupNextToParent();
+
+    historyPopupForm.FormBorderStyle = FormBorderStyle.FixedDialog;
+
+    historyPopupForm.MaximizeBox = false;
+
+    historyPopupForm.MinimizeBox = false;
+
+    historyPopupForm.BackColor = Color.FromArgb(14, 16, 20);
+
+    historyPopupForm.ForeColor = Color.FromArgb(215, 222, 232);
+
+    historyPopupForm.TopMost = this.TopMost;
+
+    lstHistory = new ListBox();
+
+    lstHistory.Location = new Point(12, 12);
+
+    lstHistory.Size = new Size(300, 290);
+
+    lstHistory.BackColor = Color.FromArgb(20, 22, 28);
+
+    lstHistory.ForeColor = Color.FromArgb(220, 225, 235);
+
+    lstHistory.BorderStyle = BorderStyle.FixedSingle;
+
+    lstHistory.Font = new Font("맑은 고딕", 9.5f, FontStyle.Bold);
+
+    lstHistory.ItemHeight = 24;
+
+    lstHistory.DrawMode = DrawMode.OwnerDrawFixed;
+
+    lstHistory.DrawItem += (s, e) =>
+
+    {
+
+        e.DrawBackground();
+
+        if (e.Index < 0 || e.Index >= lstHistory.Items.Count) return;
+
+        string itemText = lstHistory.Items[e.Index].ToString();
+
+        Color textColor = Color.FromArgb(205, 212, 222);
+
+        if (itemText.Contains("+$")) textColor = Color.FromArgb(75, 230, 135);
+
+        else if (itemText.Contains("-$")) textColor = Color.FromArgb(255, 105, 105);
+
+        using (SolidBrush bgBrush = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Color.FromArgb(36, 42, 54) : Color.FromArgb(20, 22, 28)))
+
+        {
+
+            e.Graphics.FillRectangle(bgBrush, e.Bounds);
+
+        }
+
+        using (SolidBrush fgBrush = new SolidBrush(textColor))
+
+        {
+
+            e.Graphics.DrawString(itemText, lstHistory.Font, fgBrush, e.Bounds.X + 8, e.Bounds.Y + 3);
+
+        }
+
+    };
+
+    lblHistorySummary = new Label();
+
+    lblHistorySummary.Location = new Point(12, 310);
+
+    lblHistorySummary.Size = new Size(300, 24);
+
+    lblHistorySummary.TextAlign = ContentAlignment.MiddleLeft;
+
+    lblHistorySummary.Font = new Font("맑은 고딕", 9f, FontStyle.Bold);
+
+    lblHistorySummary.ForeColor = Color.FromArgb(245, 210, 110);
+
+    Button btnResetHistory = new Button();
+
+    btnResetHistory.Text = "기록 초기화";
+
+    btnResetHistory.Location = new Point(12, 342);
+
+    btnResetHistory.Size = new Size(140, 30);
+
+    btnResetHistory.FlatStyle = FlatStyle.Flat;
+
+    btnResetHistory.BackColor = Color.FromArgb(48, 24, 28);
+
+    btnResetHistory.ForeColor = Color.FromArgb(235, 145, 145);
+
+    btnResetHistory.FlatAppearance.BorderColor = Color.FromArgb(110, 46, 54);
+
+    btnResetHistory.Cursor = Cursors.Hand;
+
+    btnResetHistory.Click += (s, e) =>
+
+    {
+
+        if (MessageBox.Show("기록을 초기화하시겠습니까?", "기록 초기화", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+
+        {
+
+            todayMatches.Clear();
+
+            lastHistoryActivityTime = DateTime.MinValue;
+
+            SaveTodayHistory();
+
+            RefreshHistoryPopup();
+
+            PollTimer_Tick(null, EventArgs.Empty);
+
+        }
+
+    };
+
+    Button btnCloseHistory = new Button();
+
+    btnCloseHistory.Text = "닫기";
+
+    btnCloseHistory.Location = new Point(172, 342);
+
+    btnCloseHistory.Size = new Size(140, 30);
+
+    btnCloseHistory.FlatStyle = FlatStyle.Flat;
+
+    btnCloseHistory.BackColor = Color.FromArgb(28, 32, 40);
+
+    btnCloseHistory.ForeColor = Color.FromArgb(200, 208, 220);
+
+    btnCloseHistory.FlatAppearance.BorderColor = Color.FromArgb(62, 68, 80);
+
+    btnCloseHistory.Cursor = Cursors.Hand;
+
+    btnCloseHistory.Click += (s, e) => historyPopupForm.Close();
+
+    historyPopupForm.Controls.AddRange(new Control[] { lstHistory, lblHistorySummary, btnResetHistory, btnCloseHistory });
+
+    RefreshHistoryPopup();
+
+    historyPopupForm.Show(this);
+
+}
+
+private void RefreshHistoryPopup()
+
+{
+
+    if (historyPopupForm == null || historyPopupForm.IsDisposed || lstHistory == null || lblHistorySummary == null) return;
+
+    historyPopupForm.Text = "오늘 기록";
+
+    lstHistory.Items.Clear();
+
+    long total = 0;
+
+    for (int i = todayMatches.Count - 1; i >= 0; i--)
+
+    {
+
+        MatchProfitRecord r = todayMatches[i];
+
+        total += r.Amount;
+
+        lstHistory.Items.Add(string.Format("{0}판   {1}   ({2})", r.MatchNo, FormatSignedDollar(r.Amount), r.TimeText));
+
+    }
+
+    if (todayMatches.Count == 0)
+
+    {
+
+        lstHistory.Items.Add("아직 완료된 판 기록이 없습니다.");
+
+        lblHistorySummary.Text = "총 0판  |  누적 $0  |  평균 $0";
+
+    }
+
+    else
+
+    {
+
+        long avg = total / todayMatches.Count;
+
+        lblHistorySummary.Text = string.Format("총 {0}판  |  누적 {1}  |  평균 {2}", todayMatches.Count, FormatSignedDollar(total), FormatSignedDollar(avg));
+
+    }
 
 }
 
@@ -1931,6 +2536,10 @@ private string deltaText = "";
 
 private int sign = 0;
 
+private string todayLineText = "$0 (0판)";
+
+private int todayLineSign = 0;
+
 private int fontSize = 16;
 
 private int opacityPercent = 90;
@@ -2057,17 +2666,21 @@ RecalculateSizeAndRepaint();
 
 }
 
-public void UpdateContent(string text, string delta, int s)
+public void UpdateContent(string text, string delta, int s, string todayText, int todayS)
 
 {
 
-if (mainText == text && deltaText == delta && sign == s) return;
+if (mainText == text && deltaText == delta && sign == s && todayLineText == todayText && todayLineSign == todayS) return;
 
 mainText = text;
 
 deltaText = delta;
 
 sign = s;
+
+todayLineText = todayText ?? "";
+
+todayLineSign = todayS;
 
 RecalculateSizeAndRepaint();
 
@@ -2131,6 +2744,8 @@ using (Font mainFont = new Font("맑은 고딕", fontSize, FontStyle.Bold))
 
 using (Font subFont = new Font("맑은 고딕", Math.Max(9f, fontSize * 0.68f), FontStyle.Bold))
 
+using (Font todayFont = new Font("맑은 고딕", Math.Max(8.5f, fontSize * 0.62f), FontStyle.Regular))
+
 {
 
 string prefix = "";
@@ -2139,13 +2754,19 @@ SizeF mainSz = g.MeasureString(prefix + mainText, mainFont);
 
 SizeF subSz = string.IsNullOrEmpty(deltaText) ? SizeF.Empty : g.MeasureString(deltaText, subFont);
 
-int w = (int)Math.Ceiling(mainSz.Width + (string.IsNullOrEmpty(deltaText) ? 24 : (subSz.Width + 30)));
+SizeF todaySz = string.IsNullOrEmpty(todayLineText) ? SizeF.Empty : g.MeasureString(todayLineText, todayFont);
 
-int h = (int)Math.Ceiling(Math.Max(mainSz.Height, subSz.Height) + 10);
+int line1W = (int)Math.Ceiling(mainSz.Width + (string.IsNullOrEmpty(deltaText) ? 24 : (subSz.Width + 30)));
 
-w = Math.Max(48, w);
+int line2W = string.IsNullOrEmpty(todayLineText) ? 0 : (int)Math.Ceiling(todaySz.Width + 24);
 
-h = Math.Max(28, h);
+int w = Math.Max(48, Math.Max(line1W, line2W));
+
+int line1H = (int)Math.Ceiling(Math.Max(mainSz.Height, subSz.Height));
+
+int h = string.IsNullOrEmpty(todayLineText)
+    ? Math.Max(28, line1H + 10)
+    : Math.Max(36, line1H + (int)Math.Ceiling(todaySz.Height) + 12);
 
 if (this.Width != w || this.Height != h)
 
@@ -2249,6 +2870,8 @@ using (Font mainFont = new Font("맑은 고딕", fontSize, FontStyle.Bold))
 
 using (Font subFont = new Font("맑은 고딕", Math.Max(9f, fontSize * 0.68f), FontStyle.Bold))
 
+using (Font todayFont = new Font("맑은 고딕", Math.Max(8.5f, fontSize * 0.62f), FontStyle.Regular))
+
 {
 
 string fullMain = prefix + mainText;
@@ -2257,7 +2880,7 @@ SizeF mainSz = g.MeasureString(fullMain, mainFont);
 
 float x = 12f;
 
-float y = (this.ClientSize.Height - mainSz.Height) / 2f;
+float y = string.IsNullOrEmpty(todayLineText) ? ((this.ClientSize.Height - mainSz.Height) / 2f) : 5f;
 
 using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb(10, 10, 12)))
 
@@ -2283,7 +2906,7 @@ float subX = x + mainSz.Width + 4f;
 
 SizeF subSz = g.MeasureString(deltaText, subFont);
 
-float subY = (this.ClientSize.Height - subSz.Height) / 2f;
+float subY = y + (mainSz.Height - subSz.Height) / 2f;
 
 Color subColor = deltaText.StartsWith("(+")
 
@@ -2304,6 +2927,38 @@ using (SolidBrush subBrush = new SolidBrush(subColor))
 {
 
 g.DrawString(deltaText, subFont, subBrush, subX, subY);
+
+}
+
+}
+
+if (!string.IsNullOrEmpty(todayLineText))
+
+{
+
+float y2 = y + mainSz.Height + 1f;
+
+Color todayColor;
+
+if (todayLineSign > 0) todayColor = Color.FromArgb(115, 165, 130);
+
+else if (todayLineSign < 0) todayColor = Color.FromArgb(180, 115, 115);
+
+else todayColor = Color.FromArgb(128, 134, 144);
+
+using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb(10, 10, 12)))
+
+{
+
+g.DrawString(todayLineText, todayFont, shadowBrush, x + 1f, y2 + 1f);
+
+}
+
+using (SolidBrush todayBrush = new SolidBrush(todayColor))
+
+{
+
+g.DrawString(todayLineText, todayFont, todayBrush, x, y2);
 
 }
 
