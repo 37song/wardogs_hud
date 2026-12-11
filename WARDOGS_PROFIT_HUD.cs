@@ -1210,7 +1210,31 @@ ForeColor = Color.FromArgb(200, 206, 216)
 
 };
 
+Label lblPreviewCredit = new Label()
+
+{
+
+Location = new Point(226, 30),
+
+Size = new Size(60, 18),
+
+TextAlign = ContentAlignment.BottomRight,
+
+Font = new Font("맑은 고딕", 9f, FontStyle.Bold),
+
+Text = "by HIST",
+
+ForeColor = Color.FromArgb(95, 102, 114),
+
+BackColor = Color.FromArgb(18, 18, 22)
+
+};
+
 pnlPreview.Controls.Add(lblLiveValuePreview);
+
+pnlPreview.Controls.Add(lblPreviewCredit);
+
+lblPreviewCredit.BringToFront();
 
 // 하단: HUD 오버레이 설정
 
