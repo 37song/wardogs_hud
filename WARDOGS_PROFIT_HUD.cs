@@ -2035,6 +2035,22 @@ if (btnTodayHistory != null)
 
 }
 
+if (historyPopupForm != null && !historyPopupForm.IsDisposed)
+
+{
+
+    string titleText = string.Format("총 수익 : {0} ({1}판)", todayTotalStr, liveMatchCount);
+
+    if (historyPopupForm.Text != titleText)
+
+    {
+
+        historyPopupForm.Text = titleText;
+
+    }
+
+}
+
 UpdateHudDisplay(displayText, "", sign, todayLine, todaySign);
 
 }
@@ -2299,6 +2315,28 @@ private void PositionHistoryPopupNextToParent()
 
 }
 
+private string GetLiveHistoryTitle()
+
+{
+
+    long completedSum = 0;
+
+    for (int i = 0; i < todayMatches.Count; i++)
+
+    {
+
+        completedSum += todayMatches[i].Amount;
+
+    }
+
+    long liveTodayTotal = completedSum + (inActiveMatch ? activeMatchProfit : 0);
+
+    int liveMatchCount = todayMatches.Count + ((inActiveMatch && activeMatchProfit != 0) ? 1 : 0);
+
+    return string.Format("총 수익 : {0} ({1}판)", FormatSignedDollar(liveTodayTotal), liveMatchCount);
+
+}
+
 private void ShowTodayHistoryPopup()
 
 {
@@ -2308,6 +2346,8 @@ private void ShowTodayHistoryPopup()
     {
 
         RefreshHistoryPopup();
+
+        historyPopupForm.Text = GetLiveHistoryTitle();
 
         PositionHistoryPopupNextToParent();
 
@@ -2321,7 +2361,7 @@ private void ShowTodayHistoryPopup()
 
     historyPopupForm = new Form();
 
-    historyPopupForm.Text = "오늘 기록";
+    historyPopupForm.Text = GetLiveHistoryTitle();
 
     historyPopupForm.Size = new Size(340, 420);
 
@@ -2503,7 +2543,7 @@ private void RefreshHistoryPopup()
 
     if (historyPopupForm == null || historyPopupForm.IsDisposed || lstHistory == null || lblHistorySummary == null) return;
 
-    historyPopupForm.Text = "오늘 기록";
+    historyPopupForm.Text = GetLiveHistoryTitle();
 
     lstHistory.Items.Clear();
 
