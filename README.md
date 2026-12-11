@@ -1,5 +1,7 @@
 # WARDOGS_PROFIT_HUD v1.1.0
 
+> 🌐 **[English Version Guide (README_EN.md)](README_EN.md)** · Download `WARDOGS_PROFIT_HUD_EN.exe` / `WARDOGS_PROFIT_HUD_EN.zip` from [Releases](https://github.com/37song/wardogs_hud/releases)
+
 [![Release](https://img.shields.io/github/v/release/37song/wardogs_hud?color=brightgreen)](https://github.com/37song/wardogs_hud/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Donate-yellow.svg)](https://buymeacoffee.com/37song)
@@ -28,7 +30,7 @@
 
 ## ⚡ 사용 방법
 
-1. [최신 Releases](https://github.com/37song/wardogs_hud/releases)에서 `WARDOGS_PROFIT_HUD.zip`을 다운로드하고 압축을 풉니다.
+1. [최신 Releases](https://github.com/37song/wardogs_hud/releases)에서 `WARDOGS_PROFIT_HUD.zip` (영문판은 `WARDOGS_PROFIT_HUD_EN.zip`)을 다운로드하고 압축을 풉니다.
 2. `WARDOGS_PROFIT_HUD.exe`를 실행합니다.
    - *(스팀 챗과 동기화되기 전에는 HUD에 **"스팀 로그인 필요"**라고 표시됩니다)*
 3. 프로그램 내 **`[스팀 로그인]`** 버튼을 클릭합니다.
