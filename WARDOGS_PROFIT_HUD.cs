@@ -2475,7 +2475,7 @@ private void ShowTodayHistoryPopup()
 
     lblHistorySummary.Size = new Size(268, 24);
 
-    lblHistorySummary.TextAlign = ContentAlignment.MiddleLeft;
+    lblHistorySummary.TextAlign = ContentAlignment.MiddleCenter;
 
     lblHistorySummary.Font = new Font("맑은 고딕", 9f, FontStyle.Bold);
 
@@ -2569,7 +2569,7 @@ private void RefreshHistoryPopup()
 
         total += r.Amount;
 
-        lstHistory.Items.Add(string.Format("{0}판  ({1})  {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
+        lstHistory.Items.Add(string.Format("{0}판    ({1})    {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
 
     }
 
