@@ -1072,7 +1072,7 @@ this.FormBorderStyle = FormBorderStyle.FixedSingle;
 
 this.MaximizeBox = false;
 
-this.ClientSize = new Size(320, 310);
+this.ClientSize = new Size(320, 294);
 
 this.StartPosition = FormStartPosition.CenterScreen;
 
@@ -1441,28 +1441,6 @@ this.Controls.Add(grpControls);
         this.Controls.Add(btnSteamLogin);
 
         btnSteamLogin.BringToFront();
-
-        
-
-Label lblCredit = new Label()
-
-{
-
-Text = "by HIST",
-
-Font = new Font("맑은 고딕", 8.5f, FontStyle.Bold),
-
-ForeColor = Color.FromArgb(255, 238, 140),
-
-Location = new Point(14, 286),
-
-Size = new Size(292, 18),
-
-TextAlign = ContentAlignment.MiddleRight
-
-};
-
-this.Controls.Add(lblCredit);
 
 this.TopMost = false;
 
