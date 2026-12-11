@@ -2039,7 +2039,7 @@ if (historyPopupForm != null && !historyPopupForm.IsDisposed)
 
 {
 
-    string titleText = string.Format("총 수익 : {0} ({1}판)", todayTotalStr, liveMatchCount);
+    string titleText = FormatHistoryTitle(liveTodayTotal, liveMatchCount);
 
     if (historyPopupForm.Text != titleText)
 
@@ -2315,6 +2315,18 @@ private void PositionHistoryPopupNextToParent()
 
 }
 
+private static string FormatHistoryTitle(long amount, int count)
+
+{
+
+    if (amount > 0) return string.Format("총 + ${0:N0} ({1}판)", amount, count);
+
+    if (amount < 0) return string.Format("총 - ${0:N0} ({1}판)", Math.Abs(amount), count);
+
+    return string.Format("총 $0 ({0}판)", count);
+
+}
+
 private string GetLiveHistoryTitle()
 
 {
@@ -2333,7 +2345,7 @@ private string GetLiveHistoryTitle()
 
     int liveMatchCount = todayMatches.Count + ((inActiveMatch && activeMatchProfit != 0) ? 1 : 0);
 
-    return string.Format("총 수익 : {0} ({1}판)", FormatSignedDollar(liveTodayTotal), liveMatchCount);
+    return FormatHistoryTitle(liveTodayTotal, liveMatchCount);
 
 }
 
