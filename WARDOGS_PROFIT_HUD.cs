@@ -965,6 +965,16 @@ private const int VK_F7 = 0x76;
 
 private const int VK_F8 = 0x77;
 
+private volatile int hotkeyHudToggleVk = VK_F7;
+
+private volatile int hotkeyHudLockVk = VK_F8;
+
+private volatile int rebindSlot = 0;
+
+private volatile bool rebindDuplicateWarning = false;
+
+private long rebindRequestedAtMs = 0;
+
 private const string RegistryKeyPath = @"Software\WardogsProfitHud";
 
 private SteamWebProfitReader steamReader;
@@ -1026,6 +1036,8 @@ private ListBox lstHistory;
 
 private Label lblHistorySummary;
 
+private GroupBox grpControls;
+
 private Button btnToggleHud;
 
 private Button btnToggleLock;
@@ -1033,8 +1045,6 @@ private Button btnToggleLock;
 private NumericUpDown numFontSize, numOpacity;
 
 private CheckBox chkShowBox;
-
-private CheckBox chkControlTopMost;
 
 private Label lblLiveValuePreview;
 
@@ -1204,7 +1214,7 @@ pnlPreview.Controls.Add(lblLiveValuePreview);
 
 // 하단: HUD 오버레이 설정
 
-GroupBox grpControls = new GroupBox()
+grpControls = new GroupBox()
 
 {
 
@@ -1245,12 +1255,13 @@ ForeColor = Color.FromArgb(168, 225, 184)
 btnToggleHud.FlatAppearance.BorderColor = Color.FromArgb(48, 120, 72);
 
 btnToggleHud.Click += (s, e) => ToggleHudVisible();
+btnToggleHud.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) StartRebindHotkey(1); };
 
 btnToggleLock = new Button()
 
 {
 
-Text = "마우스 이동 가능",
+Text = "이동 가능 (F8)",
 
 Location = new Point(150, 24),
 
@@ -1271,6 +1282,7 @@ ForeColor = Color.FromArgb(172, 178, 188)
 btnToggleLock.FlatAppearance.BorderColor = Color.FromArgb(46, 48, 54);
 
 btnToggleLock.Click += (s, e) => ToggleClickThrough();
+btnToggleLock.MouseUp += (s, e) => { if (e.Button == MouseButtons.Right) StartRebindHotkey(2); };
 
 Label lblFont = new Label() { Text = "글자크기:", Location = new Point(14, 72), AutoSize = true, Font = new Font("맑은 고딕", 9f), ForeColor = Color.FromArgb(155, 160, 170) };
 
@@ -1328,25 +1340,21 @@ Checked = true
 
 chkShowBox.CheckedChanged += (s, e) => { if (!suppressEvents) { showHudBox = chkShowBox.Checked; ApplySettingsToHud(); SaveSettings(); } };
 
-chkControlTopMost = new CheckBox()
+Label lblRebindHint = new Label()
 
 {
 
-Text = "창 항상 위",
+Text = "※ 우클릭 : 키 변경",
 
-Location = new Point(164, 104),
+Location = new Point(164, 105),
 
 AutoSize = true,
 
 Font = new Font("맑은 고딕", 9f),
 
-ForeColor = Color.FromArgb(162, 168, 178),
-
-Checked = true
+ForeColor = Color.FromArgb(250, 210, 95)
 
 };
-
-chkControlTopMost.CheckedChanged += (s, e) => { this.TopMost = chkControlTopMost.Checked; if (!suppressEvents) SaveSettings(); };
 
 btnTodayHistory = new Button()
 
@@ -1384,7 +1392,7 @@ btnToggleHud, btnToggleLock,
 
 lblFont, numFontSize, lblOpacity, numOpacity,
 
-chkShowBox, chkControlTopMost, btnTodayHistory
+chkShowBox, lblRebindHint, btnTodayHistory
 
 });
 
@@ -1456,7 +1464,7 @@ TextAlign = ContentAlignment.MiddleRight
 
 this.Controls.Add(lblCredit);
 
-this.TopMost = chkControlTopMost.Checked;
+this.TopMost = false;
 
 }
 
@@ -1522,15 +1530,85 @@ SaveSettings();
 
 }
 
+private static string FormatVkName(int vk)
+{
+    switch (vk)
+    {
+        case 0xBE: return ".";
+        case 0xBC: return ",";
+        case 0xBF: return "/";
+        case 0xBA: return ";";
+        case 0xDE: return "'";
+        case 0xDB: return "[";
+        case 0xDD: return "]";
+        case 0xDC: return "\\";
+        case 0xBD: return "-";
+        case 0xBB: return "=";
+        case 0xC0: return "`";
+        case 0x20: return "Spc";
+        case 0x09: return "Tab";
+        case 0x0D: return "Ent";
+        case 0x08: return "BS";
+        case 0x14: return "Caps";
+        case 0xA0: return "LShf";
+        case 0xA1: return "RShf";
+        case 0xA2: return "LCtl";
+        case 0xA3: return "RCtl";
+        case 0xA4: return "LAlt";
+        case 0xA5: return "RAlt";
+        case 0x2D: return "Ins";
+        case 0x2E: return "Del";
+        case 0x24: return "Home";
+        case 0x23: return "End";
+        case 0x21: return "PgUp";
+        case 0x22: return "PgDn";
+        case 0x25: return "←";
+        case 0x26: return "↑";
+        case 0x27: return "→";
+        case 0x28: return "↓";
+    }
+    if (vk >= 0x30 && vk <= 0x39) return ((char)vk).ToString();
+    if (vk >= 0x60 && vk <= 0x69) return "N" + (vk - 0x60).ToString();
+    string name = ((Keys)vk).ToString();
+    return name.Length > 5 ? name.Substring(0, 5) : name;
+}
+
+private void StartRebindHotkey(int slot)
+{
+    rebindDuplicateWarning = false;
+    if (rebindSlot == slot)
+    {
+        rebindSlot = 0;
+    }
+    else
+    {
+        rebindRequestedAtMs = Environment.TickCount;
+        rebindSlot = slot;
+    }
+    ApplySettingsToHud();
+}
+
 private void ApplySettingsToHud()
 
 {
 
-if (isHudVisible)
+if (grpControls != null)
+{
+    grpControls.Text = "HUD 오버레이 설정 (" + FormatVkName(hotkeyHudToggleVk) + ": 표시 / " + FormatVkName(hotkeyHudLockVk) + ": 위치잠금)";
+}
+
+if (rebindSlot == 1)
+{
+    btnToggleHud.Text = rebindDuplicateWarning ? "중복 키! 재입력" : "키 입력 대기...";
+    btnToggleHud.BackColor = Color.FromArgb(68, 52, 20);
+    btnToggleHud.ForeColor = Color.FromArgb(245, 205, 110);
+    btnToggleHud.FlatAppearance.BorderColor = Color.FromArgb(190, 140, 45);
+}
+else if (isHudVisible)
 
 {
 
-btnToggleHud.Text = "HUD켜짐 (F7)";
+btnToggleHud.Text = "HUD켜짐 (" + FormatVkName(hotkeyHudToggleVk) + ")";
 
 btnToggleHud.BackColor = Color.FromArgb(24, 64, 38);
 
@@ -1544,7 +1622,7 @@ else
 
 {
 
-btnToggleHud.Text = "HUD꺼짐 (F7)";
+btnToggleHud.Text = "HUD꺼짐 (" + FormatVkName(hotkeyHudToggleVk) + ")";
 
 btnToggleHud.BackColor = Color.FromArgb(22, 22, 26);
 
@@ -1554,11 +1632,18 @@ btnToggleHud.FlatAppearance.BorderColor = Color.FromArgb(46, 48, 54);
 
 }
 
-if (isClickThrough)
+if (rebindSlot == 2)
+{
+    btnToggleLock.Text = rebindDuplicateWarning ? "중복 키! 재입력" : "키 입력 대기...";
+    btnToggleLock.BackColor = Color.FromArgb(68, 52, 20);
+    btnToggleLock.ForeColor = Color.FromArgb(245, 205, 110);
+    btnToggleLock.FlatAppearance.BorderColor = Color.FromArgb(190, 140, 45);
+}
+else if (isClickThrough)
 
 {
 
-btnToggleLock.Text = "위치 잠금 (F8)";
+btnToggleLock.Text = "위치 잠금 (" + FormatVkName(hotkeyHudLockVk) + ")";
 
 btnToggleLock.BackColor = Color.FromArgb(62, 42, 18);
 
@@ -1572,7 +1657,7 @@ else
 
 {
 
-btnToggleLock.Text = "마우스 이동 가능";
+btnToggleLock.Text = "이동 가능 (" + FormatVkName(hotkeyHudLockVk) + ")";
 
 btnToggleLock.BackColor = Color.FromArgb(22, 22, 26);
 
@@ -1594,13 +1679,81 @@ bool f7Prev = false;
 
 bool f8Prev = false;
 
+bool[] keyWaitPrev = new bool[256];
+
+bool keyWaitInitialized = false;
+
 while (isRunning)
 
 {
 
-bool f7Down = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+if (rebindSlot != 0)
+{
+    if (!keyWaitInitialized)
+    {
+        for (int vk = 8; vk <= 0xFE; vk++)
+            keyWaitPrev[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        keyWaitInitialized = true;
+    }
+    else if (Environment.TickCount - rebindRequestedAtMs > 150)
+    {
+        for (int vk = 8; vk <= 0xFE; vk++)
+        {
+            if (vk == 0x10 || vk == 0x11 || vk == 0x12 || vk == 0xE5) continue;
+            bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+            if (down && !keyWaitPrev[vk])
+            {
+                if (vk == 0x1B)
+                {
+                    rebindSlot = 0;
+                    rebindDuplicateWarning = false;
+                    keyWaitInitialized = false;
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        this.BeginInvoke((Action)(() => ApplySettingsToHud()));
+                    }
+                }
+                else if ((rebindSlot == 1 && hotkeyHudLockVk == vk) || (rebindSlot == 2 && hotkeyHudToggleVk == vk))
+                {
+                    rebindDuplicateWarning = true;
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        this.BeginInvoke((Action)(() => ApplySettingsToHud()));
+                    }
+                }
+                else
+                {
+                    if (rebindSlot == 1) { hotkeyHudToggleVk = vk; f7Prev = true; }
+                    else if (rebindSlot == 2) { hotkeyHudLockVk = vk; f8Prev = true; }
+                    rebindSlot = 0;
+                    rebindDuplicateWarning = false;
+                    keyWaitInitialized = false;
+                    if (!IsDisposed && IsHandleCreated)
+                    {
+                        this.BeginInvoke((Action)(() =>
+                        {
+                            ApplySettingsToHud();
+                            SaveSettings();
+                        }));
+                    }
+                }
+                keyWaitPrev[vk] = down;
+                break;
+            }
+            keyWaitPrev[vk] = down;
+        }
+    }
+    Thread.Sleep(25);
+    continue;
+}
+else
+{
+    keyWaitInitialized = false;
+}
 
-bool f8Down = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+bool f7Down = (GetAsyncKeyState(hotkeyHudToggleVk) & 0x8000) != 0;
+
+bool f8Down = (GetAsyncKeyState(hotkeyHudLockVk) & 0x8000) != 0;
 
 if (f7Down && !f7Prev)
 
@@ -2396,7 +2549,11 @@ isClickThrough = Convert.ToInt32(key.GetValue("ClickThrough", 0)) != 0;
 
 isHudVisible = Convert.ToInt32(key.GetValue("HudVisible", 1)) != 0;
 
-bool topMost = Convert.ToInt32(key.GetValue("ControlTopMost", 1)) != 0;
+int savedHk;
+savedHk = Convert.ToInt32(key.GetValue("HotkeyHudToggleVk", VK_F7));
+if (savedHk >= 0x08 && savedHk <= 0xFE) hotkeyHudToggleVk = savedHk;
+savedHk = Convert.ToInt32(key.GetValue("HotkeyHudLockVk", VK_F8));
+if (savedHk >= 0x08 && savedHk <= 0xFE) hotkeyHudLockVk = savedHk;
 
 numFontSize.Value = hudFontSize;
 
@@ -2404,9 +2561,7 @@ numOpacity.Value = hudOpacityPercent;
 
 chkShowBox.Checked = showHudBox;
 
-chkControlTopMost.Checked = topMost;
-
-this.TopMost = topMost;
+this.TopMost = false;
 
 }
 
@@ -2451,8 +2606,8 @@ key.SetValue("ShowBox", showHudBox ? 1 : 0, RegistryValueKind.DWord);
 key.SetValue("ClickThrough", isClickThrough ? 1 : 0, RegistryValueKind.DWord);
 
 key.SetValue("HudVisible", isHudVisible ? 1 : 0, RegistryValueKind.DWord);
-
-key.SetValue("ControlTopMost", chkControlTopMost.Checked ? 1 : 0, RegistryValueKind.DWord);
+key.SetValue("HotkeyHudToggleVk", hotkeyHudToggleVk, RegistryValueKind.DWord);
+key.SetValue("HotkeyHudLockVk", hotkeyHudLockVk, RegistryValueKind.DWord);
 
 }
 
