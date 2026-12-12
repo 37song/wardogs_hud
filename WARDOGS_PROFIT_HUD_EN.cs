@@ -1384,7 +1384,7 @@ btnTodayHistory = new Button()
 
 {
 
-Text = "Match History (0 | $0)",
+Text = "Match History (0 games | $0)",
 
 Location = new Point(12, 134),
 
@@ -2023,7 +2023,7 @@ if (btnTodayHistory != null)
 
 {
 
-    string btnText = string.Format("Match History ({0} | {1})", liveMatchCount, todayTotalStr);
+    string btnText = string.Format("Match History ({0} {1} | {2})", liveMatchCount, liveMatchCount == 1 ? "game" : "games", todayTotalStr);
 
     if (btnTodayHistory.Text != btnText)
 

@@ -2569,7 +2569,7 @@ private void RefreshHistoryPopup()
 
         total += r.Amount;
 
-        lstHistory.Items.Add(string.Format("{0}판    ({1})    {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
+        lstHistory.Items.Add(string.Format("#{0}    ({1})    {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
 
     }
 
