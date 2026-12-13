@@ -957,6 +957,18 @@ public class MainHudControlForm : Form
 
 private static extern short GetAsyncKeyState(int vKey);
 
+[DllImport("user32.dll")]
+
+private static extern bool ReleaseCapture();
+
+[DllImport("user32.dll")]
+
+private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+private const int WM_NCLBUTTONDOWN = 0x00A1;
+
+private const int HTCAPTION = 0x0002;
+
 [DllImport("dwmapi.dll")]
 
 private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
@@ -1046,6 +1058,68 @@ private NumericUpDown numFontSize, numOpacity;
 
 private CheckBox chkShowBox;
 
+private const int TitleBarHeight = 32;
+
+private Panel pnlTitleBar;
+
+private TitleActionButton btnTitlePin;
+
+private TitleActionButton btnTitleMin;
+
+private TitleActionButton btnTitleClose;
+
+private Bitmap titleBarIconBmp;
+
+private ToolTip hudToolTip = new ToolTip();
+
+private sealed class TitleActionButton : Control
+{
+    public bool IsHovered { get; private set; }
+    public bool IsPressed { get; private set; }
+
+    public TitleActionButton()
+    {
+        this.SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        this.SetStyle(ControlStyles.Selectable, false);
+        this.Cursor = Cursors.Hand;
+    }
+
+    protected override void OnMouseEnter(EventArgs e)
+    {
+        base.OnMouseEnter(e);
+        IsHovered = true;
+        this.Invalidate();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        IsHovered = false;
+        IsPressed = false;
+        this.Invalidate();
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left)
+        {
+            IsPressed = true;
+            this.Invalidate();
+        }
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        if (IsPressed)
+        {
+            IsPressed = false;
+            this.Invalidate();
+        }
+    }
+}
+
 private Label lblLiveValuePreview;
 
 private bool suppressEvents = false;
@@ -1068,9 +1142,11 @@ if (exeIcon != null) this.Icon = exeIcon;
 
 catch { }
 
-this.FormBorderStyle = FormBorderStyle.FixedSingle;
+this.FormBorderStyle = FormBorderStyle.None;
 
 this.MaximizeBox = false;
+
+this.DoubleBuffered = true;
 
 this.ClientSize = new Size(320, 294);
 
@@ -1148,6 +1224,26 @@ this.Activate();
 
 }
 
+protected override CreateParams CreateParams
+{
+    get
+    {
+        CreateParams cp = base.CreateParams;
+        cp.Style |= 0x00020000; // WS_MINIMIZEBOX
+        cp.Style |= 0x00080000; // WS_SYSMENU
+        return cp;
+    }
+}
+
+protected override void OnPaint(PaintEventArgs e)
+{
+    base.OnPaint(e);
+    using (Pen borderPen = new Pen(Color.FromArgb(46, 48, 56), 1f))
+    {
+        e.Graphics.DrawRectangle(borderPen, 0, 0, this.ClientSize.Width - 1, this.ClientSize.Height - 1);
+    }
+}
+
 protected override void OnHandleCreated(EventArgs e)
 
 {
@@ -1168,10 +1264,262 @@ DwmSetWindowAttribute(this.Handle, 19, ref useDark, sizeof(int));
 
 }
 
+int cornerPref = 2;
+DwmSetWindowAttribute(this.Handle, 33, ref cornerPref, sizeof(int));
+int borderCol = 0x0038302E;
+DwmSetWindowAttribute(this.Handle, 34, ref borderCol, sizeof(int));
+
 }
 
 catch { }
 
+}
+
+private void BuildCustomTitleBar(string titleText)
+{
+    foreach (Control ctrl in this.Controls)
+    {
+        ctrl.Top += TitleBarHeight;
+    }
+    this.ClientSize = new Size(this.ClientSize.Width, this.ClientSize.Height + TitleBarHeight);
+
+    try
+    {
+        if (this.Icon != null)
+        {
+            titleBarIconBmp = this.Icon.ToBitmap();
+        }
+    }
+    catch { }
+
+    int barW = this.ClientSize.Width - 2;
+    int barH = TitleBarHeight - 1;
+    pnlTitleBar = new Panel()
+    {
+        Location = new Point(1, 1),
+        Size = new Size(barW, barH),
+        BackColor = Color.FromArgb(18, 19, 23)
+    };
+
+    int btnW = 38;
+    int btnH = barH - 1;
+
+    btnTitleClose = new TitleActionButton()
+    {
+        Size = new Size(btnW, btnH),
+        Location = new Point(barW - btnW, 0),
+        BackColor = pnlTitleBar.BackColor
+    };
+    btnTitleMin = new TitleActionButton()
+    {
+        Size = new Size(btnW, btnH),
+        Location = new Point(barW - btnW * 2, 0),
+        BackColor = pnlTitleBar.BackColor
+    };
+    btnTitlePin = new TitleActionButton()
+    {
+        Size = new Size(btnW, btnH),
+        Location = new Point(barW - btnW * 3, 0),
+        BackColor = pnlTitleBar.BackColor
+    };
+
+    pnlTitleBar.Paint += (s, pe) =>
+    {
+        Graphics g = pe.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+
+        if (titleBarIconBmp != null)
+        {
+            g.DrawImage(titleBarIconBmp, new Rectangle(9, (barH - 16) / 2, 16, 16));
+        }
+
+        int textLeft = (titleBarIconBmp != null) ? 31 : 10;
+        int textRight = btnTitlePin.Left - 6;
+        if (textRight > textLeft)
+        {
+            Rectangle textRect = new Rectangle(textLeft, 0, textRight - textLeft, barH - 1);
+            using (Font titleFont = new Font("맑은 고딕", 9f, FontStyle.Regular))
+            {
+                TextRenderer.DrawText(
+                    g,
+                    titleText,
+                    titleFont,
+                    textRect,
+                    Color.FromArgb(224, 228, 234),
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            }
+        }
+
+        using (Pen sepPen = new Pen(Color.FromArgb(34, 36, 42), 1f))
+        {
+            g.DrawLine(sepPen, 0, barH - 1, barW, barH - 1);
+        }
+    };
+
+    pnlTitleBar.MouseDown += (s, me) =>
+    {
+        if (me.Button == MouseButtons.Left)
+        {
+            ReleaseCapture();
+            SendMessage(this.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+        }
+    };
+
+    btnTitlePin.Paint += (s, pe) =>
+    {
+        Graphics g = pe.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        bool pinned = this.TopMost;
+
+        Color bg = pnlTitleBar.BackColor;
+        if (pinned)
+        {
+            bg = btnTitlePin.IsPressed
+                ? Color.FromArgb(20, 44, 66)
+                : (btnTitlePin.IsHovered ? Color.FromArgb(32, 66, 96) : Color.FromArgb(24, 50, 74));
+        }
+        else if (btnTitlePin.IsPressed)
+        {
+            bg = Color.FromArgb(48, 52, 62);
+        }
+        else if (btnTitlePin.IsHovered)
+        {
+            bg = Color.FromArgb(36, 40, 48);
+        }
+        g.Clear(bg);
+
+        GraphicsState st = g.Save();
+        g.TranslateTransform(btnTitlePin.Width / 2f, btnTitlePin.Height / 2f);
+        if (!pinned)
+        {
+            g.RotateTransform(35f);
+        }
+
+        PointF[] pinBody = new PointF[]
+        {
+            new PointF(-2.1f, -5.2f),
+            new PointF(2.1f, -5.2f),
+            new PointF(2.8f, 0.4f),
+            new PointF(4.6f, 1.4f),
+            new PointF(-4.6f, 1.4f),
+            new PointF(-2.8f, 0.4f)
+        };
+
+        if (pinned)
+        {
+            Color pinCol = Color.FromArgb(105, 208, 255);
+            using (SolidBrush br = new SolidBrush(pinCol))
+            {
+                g.FillPolygon(br, pinBody);
+            }
+            using (Pen capPen = new Pen(pinCol, 1.6f))
+            {
+                capPen.StartCap = LineCap.Round;
+                capPen.EndCap = LineCap.Round;
+                g.DrawLine(capPen, -3.2f, -5.2f, 3.2f, -5.2f);
+            }
+            using (Pen needlePen = new Pen(pinCol, 1.5f))
+            {
+                needlePen.StartCap = LineCap.Round;
+                needlePen.EndCap = LineCap.Round;
+                g.DrawLine(needlePen, 0f, 1.2f, 0f, 6.1f);
+            }
+        }
+        else
+        {
+            Color pinCol = btnTitlePin.IsHovered ? Color.FromArgb(228, 232, 240) : Color.FromArgb(164, 172, 184);
+            using (Pen p = new Pen(pinCol, 1.25f))
+            {
+                p.LineJoin = LineJoin.Round;
+                p.StartCap = LineCap.Round;
+                p.EndCap = LineCap.Round;
+                g.DrawPolygon(p, pinBody);
+                g.DrawLine(p, -3.2f, -5.2f, 3.2f, -5.2f);
+                g.DrawLine(p, 0f, 1.4f, 0f, 6.0f);
+            }
+        }
+        g.Restore(st);
+    };
+
+    btnTitleMin.Paint += (s, pe) =>
+    {
+        Graphics g = pe.Graphics;
+        Color bg = btnTitleMin.IsPressed
+            ? Color.FromArgb(48, 52, 62)
+            : (btnTitleMin.IsHovered ? Color.FromArgb(36, 40, 48) : pnlTitleBar.BackColor);
+        g.Clear(bg);
+        Color fg = (btnTitleMin.IsHovered || btnTitleMin.IsPressed) ? Color.White : Color.FromArgb(200, 206, 214);
+        using (Pen p = new Pen(fg, 1.2f))
+        {
+            float cy = (float)Math.Floor(btnTitleMin.Height / 2.0);
+            float cx = btnTitleMin.Width / 2f;
+            g.DrawLine(p, cx - 5f, cy, cx + 5f, cy);
+        }
+    };
+
+    btnTitleClose.Paint += (s, pe) =>
+    {
+        Graphics g = pe.Graphics;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color bg = btnTitleClose.IsPressed
+            ? Color.FromArgb(165, 35, 25)
+            : (btnTitleClose.IsHovered ? Color.FromArgb(196, 43, 28) : pnlTitleBar.BackColor);
+        g.Clear(bg);
+        Color fg = (btnTitleClose.IsHovered || btnTitleClose.IsPressed) ? Color.White : Color.FromArgb(200, 206, 214);
+        using (Pen p = new Pen(fg, 1.35f))
+        {
+            p.StartCap = LineCap.Round;
+            p.EndCap = LineCap.Round;
+            float cx = btnTitleClose.Width / 2f;
+            float cy = btnTitleClose.Height / 2f;
+            g.DrawLine(p, cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f);
+            g.DrawLine(p, cx + 4.2f, cy - 4.2f, cx - 4.2f, cy + 4.2f);
+        }
+    };
+
+    btnTitlePin.Click += (s, e) =>
+    {
+        this.TopMost = !this.TopMost;
+        if (historyPopupForm != null && !historyPopupForm.IsDisposed)
+        {
+            historyPopupForm.TopMost = this.TopMost;
+        }
+        UpdateTitlePinUI();
+        SaveSettings();
+    };
+    btnTitleMin.Click += (s, e) => { this.WindowState = FormWindowState.Minimized; };
+    btnTitleClose.Click += (s, e) => { this.Close(); };
+
+    hudToolTip.SetToolTip(btnTitleMin, "최소화");
+    hudToolTip.SetToolTip(btnTitleClose, "닫기");
+
+    pnlTitleBar.Controls.Add(btnTitlePin);
+    pnlTitleBar.Controls.Add(btnTitleMin);
+    pnlTitleBar.Controls.Add(btnTitleClose);
+    this.Controls.Add(pnlTitleBar);
+    pnlTitleBar.BringToFront();
+
+    this.FormClosed += (s, e) =>
+    {
+        if (titleBarIconBmp != null)
+        {
+            titleBarIconBmp.Dispose();
+            titleBarIconBmp = null;
+        }
+    };
+}
+
+private void UpdateTitlePinUI()
+{
+    if (btnTitlePin != null && !btnTitlePin.IsDisposed)
+    {
+        btnTitlePin.Invalidate();
+        if (hudToolTip != null)
+        {
+            hudToolTip.SetToolTip(btnTitlePin, this.TopMost ? "맨 위 고정 해제 (현재: 고정됨)" : "맨 위 고정 (항상 위)");
+        }
+    }
 }
 
 private void BuildUI()
@@ -1467,6 +1815,8 @@ this.Controls.Add(grpControls);
         btnSteamLogin.BringToFront();
 
 this.TopMost = false;
+
+BuildCustomTitleBar(this.Text);
 
 }
 
@@ -2639,7 +2989,7 @@ numOpacity.Value = hudOpacityPercent;
 
 chkShowBox.Checked = showHudBox;
 
-this.TopMost = false;
+this.TopMost = Convert.ToInt32(key.GetValue("HudAppPinTopMost", 0)) != 0;
 
 }
 
@@ -2650,6 +3000,8 @@ this.TopMost = false;
 catch { }
 
 suppressEvents = false;
+
+UpdateTitlePinUI();
 
 }
 
@@ -2686,6 +3038,7 @@ key.SetValue("ClickThrough", isClickThrough ? 1 : 0, RegistryValueKind.DWord);
 key.SetValue("HudVisible", isHudVisible ? 1 : 0, RegistryValueKind.DWord);
 key.SetValue("HotkeyHudToggleVk", hotkeyHudToggleVk, RegistryValueKind.DWord);
 key.SetValue("HotkeyHudLockVk", hotkeyHudLockVk, RegistryValueKind.DWord);
+key.SetValue("HudAppPinTopMost", this.TopMost ? 1 : 0, RegistryValueKind.DWord);
 
 }
 
