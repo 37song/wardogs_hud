@@ -2767,9 +2767,21 @@ private void ShowTodayHistoryPopup()
 
     };
 
+    lblHistorySummary = new Label();
+
+    lblHistorySummary.Location = new Point(12, 10);
+
+    lblHistorySummary.Size = new Size(268, 24);
+
+    lblHistorySummary.TextAlign = ContentAlignment.MiddleCenter;
+
+    lblHistorySummary.Font = new Font("맑은 고딕", 9f, FontStyle.Bold);
+
+    lblHistorySummary.ForeColor = Color.FromArgb(245, 210, 110);
+
     lstHistory = new ListBox();
 
-    lstHistory.Location = new Point(12, 12);
+    lstHistory.Location = new Point(12, 42);
 
     lstHistory.Size = new Size(268, 290);
 
@@ -2818,18 +2830,6 @@ private void ShowTodayHistoryPopup()
         }
 
     };
-
-    lblHistorySummary = new Label();
-
-    lblHistorySummary.Location = new Point(12, 310);
-
-    lblHistorySummary.Size = new Size(268, 24);
-
-    lblHistorySummary.TextAlign = ContentAlignment.MiddleCenter;
-
-    lblHistorySummary.Font = new Font("맑은 고딕", 9f, FontStyle.Bold);
-
-    lblHistorySummary.ForeColor = Color.FromArgb(245, 210, 110);
 
     Button btnResetHistory = new Button();
 
@@ -2891,7 +2891,7 @@ private void ShowTodayHistoryPopup()
 
     btnCloseHistory.Click += (s, e) => historyPopupForm.Close();
 
-    historyPopupForm.Controls.AddRange(new Control[] { lstHistory, lblHistorySummary, btnResetHistory, btnCloseHistory });
+    historyPopupForm.Controls.AddRange(new Control[] { lblHistorySummary, lstHistory, btnResetHistory, btnCloseHistory });
 
     RefreshHistoryPopup();
 
