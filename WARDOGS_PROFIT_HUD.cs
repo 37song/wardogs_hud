@@ -1044,9 +1044,27 @@ private Button btnTodayHistory;
 
 private Form historyPopupForm;
 
+private bool historyPopupTopMost = false;
+
+private sealed class BorderlessPopupForm : Form
+{
+    public BorderlessPopupForm()
+    {
+        this.DoubleBuffered = true;
+    }
+}
+
 private ListBox lstHistory;
 
 private Label lblHistorySummary;
+
+private long historyBestProfit = 0;
+
+private long historyWorstLoss = 0;
+
+private bool hasHistoryBest = false;
+
+private bool hasHistoryWorst = false;
 
 private GroupBox grpControls;
 
@@ -1481,10 +1499,6 @@ private void BuildCustomTitleBar(string titleText)
     btnTitlePin.Click += (s, e) =>
     {
         this.TopMost = !this.TopMost;
-        if (historyPopupForm != null && !historyPopupForm.IsDisposed)
-        {
-            historyPopupForm.TopMost = this.TopMost;
-        }
         UpdateTitlePinUI();
         SaveSettings();
     };
@@ -2227,6 +2241,8 @@ if (found && !string.IsNullOrEmpty(profitLoss) && profitLoss != "스팀 로그�
 
         lastDeltaValue = 0;
 
+        if (hudOverlay != null && !hudOverlay.IsDisposed) hudOverlay.ClearDeltaEffect();
+
     }
 
     else if (profitLoss == "$0" || profitLoss == "+$0" || profitLoss == "-$0" || state == "zero")
@@ -2305,6 +2321,8 @@ else
 
 string deltaText = "";
 
+long newDeltaTriggered = 0;
+
 long parsedAmount;
 
 if (TryExtractSignedAmount(profitLoss, sign, out parsedAmount))
@@ -2321,13 +2339,15 @@ if (TryExtractSignedAmount(profitLoss, sign, out parsedAmount))
 
     }
 
-    if (hasLastAmount && parsedAmount != lastAmountValue)
+    if (hasLastAmount && inActiveMatch && parsedAmount != lastAmountValue)
 
     {
 
         lastDeltaValue = parsedAmount - lastAmountValue;
 
         lastDeltaTime = DateTime.UtcNow;
+
+        newDeltaTriggered = lastDeltaValue;
 
     }
 
@@ -2403,6 +2423,14 @@ if (historyPopupForm != null && !historyPopupForm.IsDisposed)
 
 UpdateHudDisplay(displayText, "", sign, todayLine, todaySign);
 
+if (newDeltaTriggered != 0 && hudOverlay != null && !hudOverlay.IsDisposed)
+
+{
+
+    hudOverlay.TriggerDeltaEffect(newDeltaTriggered);
+
+}
+
 }
 
 private static bool TryExtractSignedAmount(string text, int sign, out long amount)
@@ -2447,7 +2475,11 @@ if (lblLiveValuePreview != null)
 
 lblLiveValuePreview.Text = mainText;
 
-if (sign > 0) lblLiveValuePreview.ForeColor = Color.FromArgb(46, 230, 118);
+bool isPreviewFlashing = (DateTime.UtcNow - lastDeltaTime).TotalSeconds <= 0.55 && lastDeltaValue != 0;
+
+if (isPreviewFlashing) lblLiveValuePreview.ForeColor = lastDeltaValue > 0 ? Color.FromArgb(170, 255, 205) : Color.FromArgb(255, 175, 175);
+
+else if (sign > 0) lblLiveValuePreview.ForeColor = Color.FromArgb(46, 230, 118);
 
 else if (sign < 0) lblLiveValuePreview.ForeColor = Color.FromArgb(255, 85, 85);
 
@@ -2721,17 +2753,19 @@ private void ShowTodayHistoryPopup()
 
     }
 
-    historyPopupForm = new Form();
+    historyPopupForm = new BorderlessPopupForm();
 
     historyPopupForm.Text = GetLiveHistoryTitle();
 
-    historyPopupForm.Size = new Size(308, 420);
+    historyPopupForm.FormBorderStyle = FormBorderStyle.None;
+
+    historyPopupForm.ShowInTaskbar = false;
+
+    historyPopupForm.ClientSize = new Size(292, 416);
 
     historyPopupForm.StartPosition = FormStartPosition.Manual;
 
     PositionHistoryPopupNextToParent();
-
-    historyPopupForm.FormBorderStyle = FormBorderStyle.FixedDialog;
 
     historyPopupForm.MaximizeBox = false;
 
@@ -2741,7 +2775,7 @@ private void ShowTodayHistoryPopup()
 
     historyPopupForm.ForeColor = Color.FromArgb(215, 222, 232);
 
-    historyPopupForm.TopMost = this.TopMost;
+    historyPopupForm.TopMost = historyPopupTopMost;
 
     historyPopupForm.HandleCreated += (s, e) =>
 
@@ -2761,15 +2795,345 @@ private void ShowTodayHistoryPopup()
 
             }
 
+            int cornerPref = 2;
+
+            DwmSetWindowAttribute(historyPopupForm.Handle, 33, ref cornerPref, sizeof(int));
+
+            int borderCol = 0x0038302E;
+
+            DwmSetWindowAttribute(historyPopupForm.Handle, 34, ref borderCol, sizeof(int));
+
         }
 
         catch { }
 
     };
 
+    historyPopupForm.Paint += (s, pe) =>
+
+    {
+
+        using (Pen bp = new Pen(Color.FromArgb(46, 48, 56), 1f))
+
+        {
+
+            pe.Graphics.DrawRectangle(bp, 0, 0, historyPopupForm.ClientSize.Width - 1, historyPopupForm.ClientSize.Height - 1);
+
+        }
+
+    };
+
+    int histBarW = historyPopupForm.ClientSize.Width - 2;
+
+    int histBarH = TitleBarHeight - 1;
+
+    Panel pnlHistTitleBar = new Panel()
+
+    {
+
+        Location = new Point(1, 1),
+
+        Size = new Size(histBarW, histBarH),
+
+        BackColor = Color.FromArgb(18, 19, 23)
+
+    };
+
+    int histBtnW = 38;
+
+    int histBtnH = histBarH - 1;
+
+    TitleActionButton btnHistClose = new TitleActionButton()
+
+    {
+
+        Size = new Size(histBtnW, histBtnH),
+
+        Location = new Point(histBarW - histBtnW, 0),
+
+        BackColor = pnlHistTitleBar.BackColor
+
+    };
+
+    TitleActionButton btnHistPin = new TitleActionButton()
+
+    {
+
+        Size = new Size(histBtnW, histBtnH),
+
+        Location = new Point(histBarW - histBtnW * 2, 0),
+
+        BackColor = pnlHistTitleBar.BackColor
+
+    };
+
+    pnlHistTitleBar.Paint += (s, pe) =>
+
+    {
+
+        Graphics g = pe.Graphics;
+
+        int textRight = btnHistPin.Left - 6;
+
+        if (textRight > 10)
+
+        {
+
+            Rectangle textRect = new Rectangle(10, 0, textRight - 10, histBarH - 1);
+
+            using (Font titleFont = new Font("맑은 고딕", 9f, FontStyle.Regular))
+
+            {
+
+                TextRenderer.DrawText(
+
+                    g,
+
+                    historyPopupForm.Text,
+
+                    titleFont,
+
+                    textRect,
+
+                    Color.FromArgb(224, 228, 234),
+
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+
+            }
+
+        }
+
+        using (Pen sepPen = new Pen(Color.FromArgb(34, 36, 42), 1f))
+
+        {
+
+            g.DrawLine(sepPen, 0, histBarH - 1, histBarW, histBarH - 1);
+
+        }
+
+    };
+
+    pnlHistTitleBar.MouseDown += (s, me) =>
+
+    {
+
+        if (me.Button == MouseButtons.Left)
+
+        {
+
+            ReleaseCapture();
+
+            SendMessage(historyPopupForm.Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+
+        }
+
+    };
+
+    historyPopupForm.TextChanged += (s, e) =>
+
+    {
+
+        if (!pnlHistTitleBar.IsDisposed) pnlHistTitleBar.Invalidate();
+
+    };
+
+    btnHistPin.Paint += (s, pe) =>
+
+    {
+
+        Graphics g = pe.Graphics;
+
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        bool pinned = historyPopupForm.TopMost;
+
+        Color bg = pnlHistTitleBar.BackColor;
+
+        if (pinned)
+
+        {
+
+            bg = btnHistPin.IsPressed
+
+                ? Color.FromArgb(20, 44, 66)
+
+                : (btnHistPin.IsHovered ? Color.FromArgb(32, 66, 96) : Color.FromArgb(24, 50, 74));
+
+        }
+
+        else if (btnHistPin.IsPressed) bg = Color.FromArgb(48, 52, 62);
+
+        else if (btnHistPin.IsHovered) bg = Color.FromArgb(36, 40, 48);
+
+        g.Clear(bg);
+
+        GraphicsState st = g.Save();
+
+        g.TranslateTransform(btnHistPin.Width / 2f, btnHistPin.Height / 2f);
+
+        if (!pinned) g.RotateTransform(35f);
+
+        PointF[] pinBody = new PointF[]
+
+        {
+
+            new PointF(-2.1f, -5.2f),
+
+            new PointF(2.1f, -5.2f),
+
+            new PointF(2.8f, 0.4f),
+
+            new PointF(4.6f, 1.4f),
+
+            new PointF(-4.6f, 1.4f),
+
+            new PointF(-2.8f, 0.4f)
+
+        };
+
+        if (pinned)
+
+        {
+
+            Color pinCol = Color.FromArgb(105, 208, 255);
+
+            using (SolidBrush br = new SolidBrush(pinCol)) g.FillPolygon(br, pinBody);
+
+            using (Pen capPen = new Pen(pinCol, 1.6f))
+
+            {
+
+                capPen.StartCap = LineCap.Round;
+
+                capPen.EndCap = LineCap.Round;
+
+                g.DrawLine(capPen, -3.2f, -5.2f, 3.2f, -5.2f);
+
+            }
+
+            using (Pen needlePen = new Pen(pinCol, 1.5f))
+
+            {
+
+                needlePen.StartCap = LineCap.Round;
+
+                needlePen.EndCap = LineCap.Round;
+
+                g.DrawLine(needlePen, 0f, 1.2f, 0f, 6.1f);
+
+            }
+
+        }
+
+        else
+
+        {
+
+            Color pinCol = btnHistPin.IsHovered ? Color.FromArgb(228, 232, 240) : Color.FromArgb(164, 172, 184);
+
+            using (Pen p = new Pen(pinCol, 1.25f))
+
+            {
+
+                p.LineJoin = LineJoin.Round;
+
+                p.StartCap = LineCap.Round;
+
+                p.EndCap = LineCap.Round;
+
+                g.DrawPolygon(p, pinBody);
+
+                g.DrawLine(p, -3.2f, -5.2f, 3.2f, -5.2f);
+
+                g.DrawLine(p, 0f, 1.4f, 0f, 6.0f);
+
+            }
+
+        }
+
+        g.Restore(st);
+
+    };
+
+    btnHistClose.Paint += (s, pe) =>
+
+    {
+
+        Graphics g = pe.Graphics;
+
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        Color bg = btnHistClose.IsPressed
+
+            ? Color.FromArgb(165, 35, 25)
+
+            : (btnHistClose.IsHovered ? Color.FromArgb(196, 43, 28) : pnlHistTitleBar.BackColor);
+
+        g.Clear(bg);
+
+        Color fg = (btnHistClose.IsHovered || btnHistClose.IsPressed) ? Color.White : Color.FromArgb(200, 206, 214);
+
+        using (Pen p = new Pen(fg, 1.35f))
+
+        {
+
+            p.StartCap = LineCap.Round;
+
+            p.EndCap = LineCap.Round;
+
+            float cx = btnHistClose.Width / 2f;
+
+            float cy = btnHistClose.Height / 2f;
+
+            g.DrawLine(p, cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f);
+
+            g.DrawLine(p, cx + 4.2f, cy - 4.2f, cx - 4.2f, cy + 4.2f);
+
+        }
+
+    };
+
+    btnHistPin.Click += (s, e) =>
+
+    {
+
+        historyPopupTopMost = !historyPopupTopMost;
+
+        historyPopupForm.TopMost = historyPopupTopMost;
+
+        btnHistPin.Invalidate();
+
+        if (hudToolTip != null)
+
+        {
+
+            hudToolTip.SetToolTip(btnHistPin, historyPopupTopMost ? "맨 위 고정 해제 (현재: 고정됨)" : "맨 위 고정 (항상 위)");
+
+        }
+
+        SaveSettings();
+
+    };
+
+    btnHistClose.Click += (s, e) => historyPopupForm.Close();
+
+    if (hudToolTip != null)
+
+    {
+
+        hudToolTip.SetToolTip(btnHistPin, historyPopupTopMost ? "맨 위 고정 해제 (현재: 고정됨)" : "맨 위 고정 (항상 위)");
+
+        hudToolTip.SetToolTip(btnHistClose, "닫기");
+
+    }
+
+    pnlHistTitleBar.Controls.Add(btnHistPin);
+
+    pnlHistTitleBar.Controls.Add(btnHistClose);
+
     lblHistorySummary = new Label();
 
-    lblHistorySummary.Location = new Point(12, 10);
+    lblHistorySummary.Location = new Point(12, 42);
 
     lblHistorySummary.Size = new Size(268, 24);
 
@@ -2781,7 +3145,7 @@ private void ShowTodayHistoryPopup()
 
     lstHistory = new ListBox();
 
-    lstHistory.Location = new Point(12, 42);
+    lstHistory.Location = new Point(12, 74);
 
     lstHistory.Size = new Size(268, 290);
 
@@ -2807,17 +3171,57 @@ private void ShowTodayHistoryPopup()
 
         string itemText = lstHistory.Items[e.Index].ToString();
 
+        bool isBest = false;
+
+        bool isWorst = false;
+
+        if (e.Index >= 0 && e.Index < todayMatches.Count)
+
+        {
+
+            long amt = todayMatches[e.Index].Amount;
+
+            if (hasHistoryBest && amt == historyBestProfit) isBest = true;
+
+            else if (hasHistoryWorst && amt == historyWorstLoss) isWorst = true;
+
+        }
+
+        bool isSelected = (e.State & DrawItemState.Selected) != 0;
+
+        Color rowBg;
+
+        if (isBest) rowBg = isSelected ? Color.FromArgb(56, 48, 22) : Color.FromArgb(34, 29, 15);
+
+        else if (isWorst) rowBg = isSelected ? Color.FromArgb(56, 26, 30) : Color.FromArgb(36, 18, 22);
+
+        else rowBg = isSelected ? Color.FromArgb(36, 42, 54) : Color.FromArgb(20, 22, 28);
+
         Color textColor = Color.FromArgb(205, 212, 222);
 
-        if (itemText.Contains("+$")) textColor = Color.FromArgb(75, 230, 135);
+        if (itemText.Contains("+$")) textColor = isBest ? Color.FromArgb(100, 248, 155) : Color.FromArgb(75, 230, 135);
 
-        else if (itemText.Contains("-$")) textColor = Color.FromArgb(255, 105, 105);
+        else if (itemText.Contains("-$")) textColor = isWorst ? Color.FromArgb(255, 118, 118) : Color.FromArgb(255, 105, 105);
 
-        using (SolidBrush bgBrush = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Color.FromArgb(36, 42, 54) : Color.FromArgb(20, 22, 28)))
+        using (SolidBrush bgBrush = new SolidBrush(rowBg))
 
         {
 
             e.Graphics.FillRectangle(bgBrush, e.Bounds);
+
+        }
+
+        if (isBest || isWorst)
+
+        {
+
+            using (SolidBrush stripeBrush = new SolidBrush(isBest ? Color.FromArgb(255, 208, 64) : Color.FromArgb(238, 86, 86)))
+
+            {
+
+                e.Graphics.FillRectangle(stripeBrush, e.Bounds.X, e.Bounds.Y, 3, e.Bounds.Height);
+
+            }
 
         }
 
@@ -2829,13 +3233,105 @@ private void ShowTodayHistoryPopup()
 
         }
 
+        if (isBest || isWorst)
+
+        {
+
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            float iconCenterX = e.Bounds.Right - 15f;
+
+            if (isBest)
+
+            {
+
+                float ix = iconCenterX - 7f;
+
+                float iy = e.Bounds.Y + (e.Bounds.Height - 10f) / 2f;
+
+                PointF[] crownPts = new PointF[]
+
+                {
+
+                    new PointF(ix + 1.0f, iy + 8.6f),
+
+                    new PointF(ix + 0.5f, iy + 2.4f),
+
+                    new PointF(ix + 4.0f, iy + 5.4f),
+
+                    new PointF(ix + 7.0f, iy + 1.1f),
+
+                    new PointF(ix + 10.0f, iy + 5.4f),
+
+                    new PointF(ix + 13.5f, iy + 2.4f),
+
+                    new PointF(ix + 13.0f, iy + 8.6f)
+
+                };
+
+                using (SolidBrush crownBr = new SolidBrush(Color.FromArgb(255, 212, 68)))
+
+                using (Pen crownPen = new Pen(Color.FromArgb(215, 155, 24), 0.9f))
+
+                {
+
+                    e.Graphics.FillPolygon(crownBr, crownPts);
+
+                    e.Graphics.DrawPolygon(crownPen, crownPts);
+
+                    e.Graphics.FillEllipse(crownBr, ix - 0.5f, iy + 1.2f, 2.2f, 2.2f);
+
+                    e.Graphics.FillEllipse(crownBr, ix + 5.9f, iy - 0.1f, 2.2f, 2.2f);
+
+                    e.Graphics.FillEllipse(crownBr, ix + 12.3f, iy + 1.2f, 2.2f, 2.2f);
+
+                }
+
+            }
+
+            else
+
+            {
+
+                float ix = iconCenterX - 6f;
+
+                float iy = e.Bounds.Y + (e.Bounds.Height - 12f) / 2f;
+
+                using (SolidBrush boneBr = new SolidBrush(Color.FromArgb(228, 224, 232)))
+
+                using (SolidBrush darkBr = new SolidBrush(rowBg))
+
+                {
+
+                    e.Graphics.FillEllipse(boneBr, ix + 1.0f, iy + 0.5f, 10.0f, 8.2f);
+
+                    e.Graphics.FillRectangle(boneBr, ix + 3.2f, iy + 7.2f, 5.6f, 3.6f);
+
+                    e.Graphics.FillEllipse(darkBr, ix + 2.7f, iy + 3.3f, 2.5f, 2.6f);
+
+                    e.Graphics.FillEllipse(darkBr, ix + 6.8f, iy + 3.3f, 2.5f, 2.6f);
+
+                    PointF[] nose = new PointF[] { new PointF(ix + 6.0f, iy + 6.1f), new PointF(ix + 5.2f, iy + 7.4f), new PointF(ix + 6.8f, iy + 7.4f) };
+
+                    e.Graphics.FillPolygon(darkBr, nose);
+
+                    e.Graphics.FillRectangle(darkBr, ix + 4.8f, iy + 8.6f, 0.9f, 2.2f);
+
+                    e.Graphics.FillRectangle(darkBr, ix + 6.3f, iy + 8.6f, 0.9f, 2.2f);
+
+                }
+
+            }
+
+        }
+
     };
 
     Button btnResetHistory = new Button();
 
-    btnResetHistory.Text = "기록 초기화";
+    btnResetHistory.Text = "초기화";
 
-    btnResetHistory.Location = new Point(12, 342);
+    btnResetHistory.Location = new Point(12, 374);
 
     btnResetHistory.Size = new Size(128, 30);
 
@@ -2853,7 +3349,7 @@ private void ShowTodayHistoryPopup()
 
     {
 
-        if (MessageBox.Show("기록을 초기화하시겠습니까?", "기록 초기화", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+        if (MessageBox.Show(historyPopupForm, "기록을 초기화하시겠습니까?", "기록 초기화", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
 
         {
 
@@ -2875,7 +3371,7 @@ private void ShowTodayHistoryPopup()
 
     btnCloseHistory.Text = "닫기";
 
-    btnCloseHistory.Location = new Point(152, 342);
+    btnCloseHistory.Location = new Point(152, 374);
 
     btnCloseHistory.Size = new Size(128, 30);
 
@@ -2891,11 +3387,15 @@ private void ShowTodayHistoryPopup()
 
     btnCloseHistory.Click += (s, e) => historyPopupForm.Close();
 
-    historyPopupForm.Controls.AddRange(new Control[] { lblHistorySummary, lstHistory, btnResetHistory, btnCloseHistory });
+    historyPopupForm.Controls.AddRange(new Control[] { pnlHistTitleBar, lblHistorySummary, lstHistory, btnResetHistory, btnCloseHistory });
 
     RefreshHistoryPopup();
 
-    historyPopupForm.Show(this);
+    historyPopupForm.Show();
+
+    historyPopupForm.BringToFront();
+
+    historyPopupForm.Activate();
 
 }
 
@@ -2911,6 +3411,10 @@ private void RefreshHistoryPopup()
 
     long total = 0;
 
+    long maxAmt = long.MinValue;
+
+    long minAmt = long.MaxValue;
+
     for (int i = 0; i < todayMatches.Count; i++)
 
     {
@@ -2919,7 +3423,69 @@ private void RefreshHistoryPopup()
 
         total += r.Amount;
 
+        if (r.Amount > maxAmt) maxAmt = r.Amount;
+
+        if (r.Amount < minAmt) minAmt = r.Amount;
+
         lstHistory.Items.Add(string.Format("#{0}    ({1})    {2}", r.MatchNo, r.TimeText, FormatSignedDollar(r.Amount)));
+
+    }
+
+    hasHistoryBest = false;
+
+    hasHistoryWorst = false;
+
+    historyBestProfit = 0;
+
+    historyWorstLoss = 0;
+
+    if (todayMatches.Count == 1)
+
+    {
+
+        if (maxAmt > 0) { hasHistoryBest = true; historyBestProfit = maxAmt; }
+
+        else if (minAmt < 0) { hasHistoryWorst = true; historyWorstLoss = minAmt; }
+
+    }
+
+    else if (todayMatches.Count >= 2)
+
+    {
+
+        if (maxAmt > minAmt)
+
+        {
+
+            hasHistoryBest = true;
+
+            historyBestProfit = maxAmt;
+
+            hasHistoryWorst = true;
+
+            historyWorstLoss = minAmt;
+
+        }
+
+        else if (maxAmt > 0)
+
+        {
+
+            hasHistoryBest = true;
+
+            historyBestProfit = maxAmt;
+
+        }
+
+        else if (minAmt < 0)
+
+        {
+
+            hasHistoryWorst = true;
+
+            historyWorstLoss = minAmt;
+
+        }
 
     }
 
@@ -2991,6 +3557,8 @@ chkShowBox.Checked = showHudBox;
 
 this.TopMost = Convert.ToInt32(key.GetValue("HudAppPinTopMost", 0)) != 0;
 
+historyPopupTopMost = Convert.ToInt32(key.GetValue("HistoryPopupTopMost", 0)) != 0;
+
 }
 
 }
@@ -3039,6 +3607,7 @@ key.SetValue("HudVisible", isHudVisible ? 1 : 0, RegistryValueKind.DWord);
 key.SetValue("HotkeyHudToggleVk", hotkeyHudToggleVk, RegistryValueKind.DWord);
 key.SetValue("HotkeyHudLockVk", hotkeyHudLockVk, RegistryValueKind.DWord);
 key.SetValue("HudAppPinTopMost", this.TopMost ? 1 : 0, RegistryValueKind.DWord);
+key.SetValue("HistoryPopupTopMost", historyPopupTopMost ? 1 : 0, RegistryValueKind.DWord);
 
 }
 
@@ -3061,6 +3630,8 @@ if (pollTimer != null) pollTimer.Stop();
 if (steamReader != null) steamReader.Dispose();
 
 if (hudOverlay != null && !hudOverlay.IsDisposed) hudOverlay.Close();
+
+if (historyPopupForm != null && !historyPopupForm.IsDisposed) historyPopupForm.Close();
 
 base.OnFormClosing(e);
 
@@ -3144,6 +3715,26 @@ private static readonly Color KeyColor = Color.FromArgb(1, 2, 3);
 
 private const uint KeyColorCr = 0x00030201;
 
+private System.Windows.Forms.Timer animTimer;
+
+private System.Diagnostics.Stopwatch animWatch = new System.Diagnostics.Stopwatch();
+
+private long animDeltaValue = 0;
+
+private string animDeltaText = "";
+
+private bool isAnimActive = false;
+
+private bool hasPaintedHoldFrame = false;
+
+private const double SweepDurationSec = 0.38;
+
+private const double FlashDurationSec = 0.48;
+
+private const double FadeStartSec = 9.50;
+
+private const double PopupDurationSec = 10.00;
+
 public ProfitHudOverlayForm()
 
 {
@@ -3183,6 +3774,164 @@ this.MouseMove += OnHudMouseMove;
 this.MouseUp += OnHudMouseUp;
 
 this.MouseWheel += OnHudMouseWheel;
+
+animTimer = new System.Windows.Forms.Timer();
+
+animTimer.Interval = 15;
+
+animTimer.Tick += OnAnimTick;
+
+this.FormClosed += (s, e) =>
+
+{
+
+    if (animTimer != null)
+
+    {
+
+        animTimer.Stop();
+
+        animTimer.Dispose();
+
+        animTimer = null;
+
+    }
+
+};
+
+}
+
+public void TriggerDeltaEffect(long delta)
+
+{
+
+    if (delta == 0) return;
+
+    animDeltaValue = delta;
+
+    animDeltaText = delta > 0
+
+        ? string.Format("+${0:N0} ↑", delta)
+
+        : string.Format("-${0:N0} ↓", Math.Abs(delta));
+
+    animWatch.Reset();
+
+    animWatch.Start();
+
+    isAnimActive = true;
+
+    hasPaintedHoldFrame = false;
+
+    RecalculateSizeAndRepaint();
+
+    if (animTimer != null)
+
+    {
+
+        animTimer.Interval = 15;
+
+        if (!animTimer.Enabled) animTimer.Start();
+
+    }
+
+}
+
+public void ClearDeltaEffect()
+
+{
+
+    if (!isAnimActive && string.IsNullOrEmpty(animDeltaText)) return;
+
+    isAnimActive = false;
+
+    hasPaintedHoldFrame = false;
+
+    animDeltaValue = 0;
+
+    animDeltaText = "";
+
+    animWatch.Stop();
+
+    if (animTimer != null && animTimer.Enabled)
+
+    {
+
+        animTimer.Stop();
+
+    }
+
+    RecalculateSizeAndRepaint();
+
+}
+
+private void OnAnimTick(object sender, EventArgs e)
+
+{
+
+    double elapsed = animWatch.Elapsed.TotalSeconds;
+
+    if (elapsed >= PopupDurationSec)
+
+    {
+
+        isAnimActive = false;
+
+        hasPaintedHoldFrame = false;
+
+        animDeltaValue = 0;
+
+        animDeltaText = "";
+
+        animWatch.Stop();
+
+        if (animTimer != null) animTimer.Stop();
+
+        RecalculateSizeAndRepaint();
+
+        return;
+
+    }
+
+    bool inMotionPhase = (elapsed <= FlashDurationSec + 0.04) || (elapsed >= FadeStartSec - 0.04);
+
+    int targetInterval = inMotionPhase ? 15 : 120;
+
+    if (animTimer != null && animTimer.Interval != targetInterval)
+
+    {
+
+        animTimer.Interval = targetInterval;
+
+    }
+
+    if (inMotionPhase || !hasPaintedHoldFrame)
+
+    {
+
+        if (!inMotionPhase) hasPaintedHoldFrame = true;
+
+        this.Invalidate();
+
+    }
+
+}
+
+private static Color BlendColor(Color from, Color to, float ratio)
+
+{
+
+    if (ratio <= 0f) return from;
+
+    if (ratio >= 1f) return to;
+
+    int r = (int)Math.Round(from.R + (to.R - from.R) * ratio);
+
+    int g = (int)Math.Round(from.G + (to.G - from.G) * ratio);
+
+    int b = (int)Math.Round(from.B + (to.B - from.B) * ratio);
+
+    return Color.FromArgb(Math.Max(0, Math.Min(255, r)), Math.Max(0, Math.Min(255, g)), Math.Max(0, Math.Min(255, b)));
 
 }
 
@@ -3336,13 +4085,17 @@ using (Font todayFont = new Font("맑은 고딕", Math.Max(8.5f, fontSize * 0.62
 
 string prefix = "";
 
+string effectiveDelta = !string.IsNullOrEmpty(animDeltaText) ? animDeltaText : deltaText;
+
 SizeF mainSz = g.MeasureString(prefix + mainText, mainFont);
 
-SizeF subSz = string.IsNullOrEmpty(deltaText) ? SizeF.Empty : g.MeasureString(deltaText, subFont);
+SizeF subSz = string.IsNullOrEmpty(effectiveDelta) ? SizeF.Empty : g.MeasureString(effectiveDelta, subFont);
 
 SizeF todaySz = string.IsNullOrEmpty(todayLineText) ? SizeF.Empty : g.MeasureString(todayLineText, todayFont);
 
-int line1W = (int)Math.Ceiling(mainSz.Width + (string.IsNullOrEmpty(deltaText) ? 24 : (subSz.Width + 30)));
+int deltaPadW = string.IsNullOrEmpty(effectiveDelta) ? 24 : (int)Math.Ceiling(subSz.Width + 32f);
+
+int line1W = (int)Math.Ceiling(mainSz.Width) + deltaPadW;
 
 int line2W = string.IsNullOrEmpty(todayLineText) ? 0 : (int)Math.Ceiling(todaySz.Width + 24);
 
@@ -3418,6 +4171,26 @@ prefix = "";
 
 }
 
+double animElapsed = isAnimActive ? animWatch.Elapsed.TotalSeconds : 999.0;
+
+bool hasDeltaAnim = isAnimActive && animDeltaValue != 0 && animElapsed < PopupDurationSec;
+
+float flashRatio = 0f;
+
+if (hasDeltaAnim && animElapsed < FlashDurationSec)
+
+{
+
+    float t = (float)(animElapsed / FlashDurationSec);
+
+    flashRatio = (1f - t) * (1f - t);
+
+}
+
+Color flashHighlight = animDeltaValue > 0 ? Color.FromArgb(205, 255, 225) : Color.FromArgb(255, 205, 205);
+
+Color drawMainColor = (flashRatio > 0.01f) ? BlendColor(mainColor, flashHighlight, flashRatio * 0.75f) : mainColor;
+
 if (showBox)
 
 {
@@ -3426,7 +4199,113 @@ g.SmoothingMode = SmoothingMode.AntiAlias;
 
 g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
 
-using (SolidBrush barBrush = new SolidBrush(mainColor))
+if (flashRatio > 0.01f)
+
+{
+
+    Color glowBase = animDeltaValue > 0 ? Color.FromArgb(18, 52, 34) : Color.FromArgb(60, 20, 24);
+
+    Color bgWash = BlendColor(Color.FromArgb(14, 16, 20), glowBase, flashRatio);
+
+    using (SolidBrush bgBr = new SolidBrush(bgWash))
+
+    {
+
+        g.FillRectangle(bgBr, 0, 0, this.ClientSize.Width, this.ClientSize.Height);
+
+    }
+
+}
+
+if (hasDeltaAnim && animElapsed < SweepDurationSec)
+
+{
+
+    int cw = this.ClientSize.Width;
+
+    int ch = this.ClientSize.Height;
+
+    if (cw > 12 && ch > 6)
+
+    {
+
+        float st = (float)(animElapsed / SweepDurationSec);
+
+        float ease = 1f - (1f - st) * (1f - st);
+
+        float bandW = Math.Max(36f, cw * 0.30f);
+
+        float halfW = bandW * 0.5f;
+
+        float center = -halfW - ch * 0.4f + (cw + bandW + ch * 0.8f) * ease;
+
+        float env = (float)Math.Sin(st * Math.PI);
+
+        int sweepAlpha = Math.Max(0, Math.Min(92, (int)Math.Round(78f * env)));
+
+        if (sweepAlpha > 1)
+
+        {
+
+            Color sweepBase = animDeltaValue > 0 ? Color.FromArgb(150, 255, 200) : Color.FromArgb(255, 145, 145);
+
+            GraphicsState clipSt = g.Save();
+
+            g.SetClip(new Rectangle(4, 1, cw - 5, ch - 2));
+
+            g.TranslateTransform(center, ch * 0.5f);
+
+            g.RotateTransform(22f);
+
+            using (LinearGradientBrush lgb = new LinearGradientBrush(
+
+                new PointF(-halfW, 0f),
+
+                new PointF(halfW, 0f),
+
+                Color.FromArgb(0, sweepBase),
+
+                Color.FromArgb(0, sweepBase)))
+
+            {
+
+                ColorBlend cb = new ColorBlend(3);
+
+                cb.Positions = new float[] { 0f, 0.5f, 1f };
+
+                cb.Colors = new Color[]
+
+                {
+
+                    Color.FromArgb(0, sweepBase),
+
+                    Color.FromArgb(sweepAlpha, sweepBase),
+
+                    Color.FromArgb(0, sweepBase)
+
+                };
+
+                lgb.InterpolationColors = cb;
+
+                g.FillRectangle(lgb, -halfW, -ch * 1.6f, bandW, ch * 3.2f);
+
+            }
+
+            g.Restore(clipSt);
+
+        }
+
+    }
+
+}
+
+Color barCol = (flashRatio > 0.01f)
+
+    ? BlendColor(mainColor, animDeltaValue > 0 ? Color.FromArgb(140, 255, 190) : Color.FromArgb(255, 145, 145), flashRatio)
+
+    : mainColor;
+
+using (SolidBrush barBrush = new SolidBrush(barCol))
 
 {
 
@@ -3434,7 +4313,11 @@ g.FillRectangle(barBrush, 0, 0, 4, this.ClientSize.Height);
 
 }
 
-using (Pen borderPen = new Pen(clickThrough ? accentBorder : Color.FromArgb(110, 150, 220), 1f))
+Color baseBorder = clickThrough ? accentBorder : Color.FromArgb(110, 150, 220);
+
+Color drawBorder = (flashRatio > 0.01f) ? BlendColor(baseBorder, barCol, flashRatio) : baseBorder;
+
+using (Pen borderPen = new Pen(drawBorder, 1f))
 
 {
 
@@ -3476,7 +4359,7 @@ g.DrawString(fullMain, mainFont, shadowBrush, x + 1f, y + 1f);
 
 }
 
-using (SolidBrush textBrush = new SolidBrush(mainColor))
+using (SolidBrush textBrush = new SolidBrush(drawMainColor))
 
 {
 
@@ -3484,27 +4367,69 @@ g.DrawString(fullMain, mainFont, textBrush, x, y);
 
 }
 
-if (!string.IsNullOrEmpty(deltaText))
+string activeDelta = hasDeltaAnim ? animDeltaText : deltaText;
+
+if (!string.IsNullOrEmpty(activeDelta))
 
 {
 
-float subX = x + mainSz.Width + 4f;
+float subX = x + mainSz.Width + 8f;
 
-SizeF subSz = g.MeasureString(deltaText, subFont);
+SizeF subSz = g.MeasureString(activeDelta, subFont);
+
+float fadeFactor = 1f;
+
+if (hasDeltaAnim)
+
+{
+
+    if (animElapsed < 0.14)
+
+    {
+
+        fadeFactor = (float)(animElapsed / 0.14);
+
+    }
+
+    else if (animElapsed > FadeStartSec)
+
+    {
+
+        float ft = (float)((animElapsed - FadeStartSec) / (PopupDurationSec - FadeStartSec));
+
+        if (ft > 1f) ft = 1f;
+
+        fadeFactor = 1f - ft;
+
+    }
+
+}
 
 float subY = y + (mainSz.Height - subSz.Height) / 2f;
 
-Color subColor = deltaText.StartsWith("(+")
+bool isGain = hasDeltaAnim ? (animDeltaValue > 0) : activeDelta.StartsWith("(+");
 
-? Color.FromArgb(130, 250, 175)
+Color baseSubCol = isGain
 
-: Color.FromArgb(255, 145, 145);
+? Color.FromArgb(120, 255, 175)
+
+: Color.FromArgb(255, 138, 138);
+
+Color subColor = (showBox && fadeFactor < 0.99f)
+
+? BlendColor(Color.FromArgb(14, 16, 20), baseSubCol, fadeFactor)
+
+: baseSubCol;
+
+if (showBox || fadeFactor > 0.05f)
+
+{
 
 using (SolidBrush shadowBrush = new SolidBrush(Color.FromArgb(10, 10, 12)))
 
 {
 
-g.DrawString(deltaText, subFont, shadowBrush, subX + 1f, subY + 1f);
+g.DrawString(activeDelta, subFont, shadowBrush, subX + 1f, subY + 1f);
 
 }
 
@@ -3512,7 +4437,9 @@ using (SolidBrush subBrush = new SolidBrush(subColor))
 
 {
 
-g.DrawString(deltaText, subFont, subBrush, subX, subY);
+g.DrawString(activeDelta, subFont, subBrush, subX, subY);
+
+}
 
 }
 
