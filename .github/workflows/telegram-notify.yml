@@ -1,0 +1,68 @@
+name: Telegram Notify
+
+on:
+  push:
+  pull_request:
+    types: [opened, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      EVENT_NAME: ${{ github.event_name }}
+      REF_NAME: ${{ github.ref_name }}
+      COMMIT_MSG: ${{ github.event.head_commit.message }}
+      PR_NUMBER: ${{ github.event.pull_request.number }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_ACTION: ${{ github.event.action }}
+      PR_MERGED: ${{ github.event.pull_request.merged }}
+      LABEL: ${{ github.event.repository.name }}
+    steps:
+      - name: Send Telegram notification
+        run: |
+          set -euo pipefail
+
+          if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
+            echo "Telegram secrets not available in this context; skipping notification."
+            exit 0
+          fi
+
+          TEXT=""
+          if [ "$EVENT_NAME" = "push" ]; then
+            FIRST_LINE=$(printf '%s\n' "$COMMIT_MSG" | head -n 1 | tr -d '\r')
+            if [ -z "$FIRST_LINE" ]; then
+              FIRST_LINE="커밋 푸시 완료"
+            fi
+            if [ "$REF_NAME" = "main" ] || [ "$REF_NAME" = "master" ]; then
+              TEXT="[${LABEL}] ${FIRST_LINE}"
+            else
+              TEXT="[${LABEL}] (${REF_NAME}) ${FIRST_LINE}"
+            fi
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ "$PR_ACTION" = "opened" ]; then
+              TEXT="[${LABEL}] PR #${PR_NUMBER} 생성: ${PR_TITLE}"
+            elif [ "$PR_ACTION" = "closed" ] && [ "$PR_MERGED" = "true" ]; then
+              TEXT="[${LABEL}] PR #${PR_NUMBER} 병합 완료: ${PR_TITLE}"
+            else
+              echo "Skipping unmerged closed PR notification."
+              exit 0
+            fi
+          else
+            echo "Skipping unsupported event: $EVENT_NAME"
+            exit 0
+          fi
+
+          PAYLOAD=$(jq -n --arg chat_id "$TELEGRAM_CHAT_ID" --arg text "$TEXT" '{chat_id: $chat_id, text: $text, disable_web_page_preview: true}')
+          RESP=$(printf '%s' "$PAYLOAD" | curl -fsS -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" -H "Content-Type: application/json; charset=utf-8" --data-binary @-)
+          OK=$(printf '%s' "$RESP" | jq -r '.ok')
+          MSG_ID=$(printf '%s' "$RESP" | jq -r '.result.message_id')
+          if [ "$OK" != "true" ]; then
+            echo "Telegram API returned ok=$OK" >&2
+            exit 1
+          fi
+          echo "TELEGRAM_SENT ok=true message_id=${MSG_ID}"
