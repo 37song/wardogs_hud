@@ -21,7 +21,7 @@ jobs:
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_ACTION: ${{ github.event.action }}
       PR_MERGED: ${{ github.event.pull_request.merged }}
-      LABEL: ${{ github.event.repository.name }}
+      LABEL: 'WARDOGS HUD'
     steps:
       - name: Send Telegram notification
         run: |
